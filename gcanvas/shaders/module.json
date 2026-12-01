@@ -1,0 +1,58 @@
+{
+  "targets": {
+    "gcanvas_salts_core": {
+      "kind": "external",
+      "when": { "config": ["shader", "shader-vulkan"] },
+      "package": {
+        "provider": "salts",
+        "file": "$root/build/shader-sdk/salts-base-0.1.14/share/slate/salts/pkg.json"
+      }
+    },
+    "gcanvas_cmeta": {
+      "kind": "static",
+      "when": { "config": ["shader", "shader-vulkan"] },
+      "sources": { "files": [
+        "$root/build/shader-sdk/cmeta-0.1.13-source/cmeta/src/abi.c",
+        "$root/build/shader-sdk/cmeta-0.1.13-source/cmeta/src/cmeta.c",
+        "$root/build/shader-sdk/cmeta-0.1.13-source/cmeta/src/component.c",
+        "$root/build/shader-sdk/cmeta-0.1.13-source/cmeta/src/container_type.c",
+        "$root/build/shader-sdk/cmeta-0.1.13-source/cmeta/src/core_data.c",
+        "$root/build/shader-sdk/cmeta-0.1.13-source/cmeta/src/data.c",
+        "$root/build/shader-sdk/cmeta-0.1.13-source/cmeta/src/declared_type.c",
+        "$root/build/shader-sdk/cmeta-0.1.13-source/cmeta/src/enum.c",
+        "$root/build/shader-sdk/cmeta-0.1.13-source/cmeta/src/fast_key.c",
+        "$root/build/shader-sdk/cmeta-0.1.13-source/cmeta/src/fingerprint.c",
+        "$root/build/shader-sdk/cmeta-0.1.13-source/cmeta/src/manifest_view.c",
+        "$root/build/shader-sdk/cmeta-0.1.13-source/cmeta/src/entry.c",
+        "$root/build/shader-sdk/cmeta-0.1.13-source/cmeta/src/function.c",
+        "$root/build/shader-sdk/cmeta-0.1.13-source/cmeta/src/fixed_array.c",
+        "$root/build/shader-sdk/cmeta-0.1.13-source/cmeta/src/interface.c",
+        "$root/build/shader-sdk/cmeta-0.1.13-source/cmeta/src/operation.c",
+        "$root/build/shader-sdk/cmeta-0.1.13-source/cmeta/src/object.c",
+        "$root/build/shader-sdk/cmeta-0.1.13-source/cmeta/src/infer.c",
+        "$root/build/shader-sdk/cmeta-0.1.13-source/cmeta/src/invokable.c",
+        "$root/build/shader-sdk/cmeta-0.1.13-source/cmeta/src/type_identity.c",
+        "$root/build/shader-sdk/cmeta-0.1.13-source/cmeta/src/vector.c"
+      ] },
+      "public": {
+        "requiredIncludeDirs": ["$root/build/shader-sdk/cmeta-0.1.13-source/cmeta/include"],
+        "deps": ["gcanvas_salts_core"]
+      },
+      "options": { "symbolVisibility": "hidden" }
+    },
+    "gcanvas_shader_model": {
+      "kind": "static",
+      "when": { "config": ["shader", "shader-vulkan"] },
+      "sources": { "files": ["../src/shader_model.cpp"] },
+      "public": { "includeDirs": ["../include"], "deps": ["gcanvas_cmeta"] },
+      "private": { "deps": ["gcanvas_shader_json"] }
+    },
+    "gcanvas_shader_runtime": {
+      "kind": "static",
+      "when": { "config": ["shader", "shader-vulkan"] },
+      "sources": { "files": ["../src/shader_runtime.cpp", "../src/shader_builtins.cpp"] },
+      "public": { "deps": ["gcanvas_core", "gcanvas_shader_model"] },
+      "private": { "deps": ["gcanvas_shader_json", "gcanvas_shader_sha"] }
+    }
+  }
+}

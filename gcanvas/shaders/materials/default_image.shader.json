@@ -1,0 +1,32 @@
+{
+  "asset_abi": 1,
+  "name": "gcanvas.image.default",
+  "profile": "portable-fragment-v1",
+  "entry": "fragmentMain",
+  "source": "default_image.slang",
+  "optimization": "O2",
+  "schema": {
+    "id": "gcanvas.image.default.parameters.v1",
+    "cpp_name": "DefaultImageParams",
+    "fields": [
+      {
+        "name": "tint",
+        "id": "gcanvas.image.default.tint",
+        "type": "float4",
+        "default": [1, 1, 1, 1]
+      }
+    ]
+  },
+  "resources": {
+    "image": {"name": "sourceImage", "id": "gcanvas.image.default.source"},
+    "sampler": {"name": "sourceSampler", "id": "gcanvas.image.default.sampler"}
+  },
+  "contract": {
+    "uv": "normalized-image",
+    "input_color": "sampled-components",
+    "input_alpha": "straight",
+    "output_color": "sampled-components",
+    "output_alpha": "straight",
+    "coverage": "renderer-owned"
+  }
+}

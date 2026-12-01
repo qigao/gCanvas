@@ -1,0 +1,369 @@
+#ifndef GCANVAS_TEST_CAPTURE_PIXEL_CASES_HPP
+#define GCANVAS_TEST_CAPTURE_PIXEL_CASES_HPP
+
+// Include after the actual GL or GLES declarations.
+#include "gcanvas/context.hpp"
+#include <array>
+#include <cmath>
+#include <stdexcept>
+#include <string>
+
+namespace gcanvas::test
+{
+inline constexpr int capture_extent = 32;
+struct CaptureExtent
+{
+    int width = capture_extent, height = capture_extent;
+};
+
+inline void capture_framebuffer_size(void* state, int* width, int* height)
+{
+    const auto& extent = *static_cast<CaptureExtent*>(state);
+    *width = extent.width;
+    *height = extent.height;
+}
+
+struct CaptureFramebuffer
+{
+    GLint previous_draw = 0, previous_read = 0;
+    GLint viewport[4]{};
+    GLuint framebuffer = 0, texture = 0, stencil = 0;
+
+    CaptureFramebuffer()
+    {
+        glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &previous_draw);
+        glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &previous_read);
+        glGetIntegerv(GL_VIEWPORT, viewport);
+    }
+    CaptureFramebuffer(const CaptureFramebuffer&) = delete;
+    ~CaptureFramebuffer()
+    {
+        glBindFramebuffer(GL_DRAW_FRAMEBUFFER, previous_draw);
+        glBindFramebuffer(GL_READ_FRAMEBUFFER, previous_read);
+        glViewport(viewport[0], viewport[1], viewport[2], viewport[3]);
+        glDeleteFramebuffers(1, &framebuffer);
+        glDeleteRenderbuffers(1, &stencil);
+        glDeleteTextures(1, &texture);
+    }
+    void initialize(int width = capture_extent, int height = capture_extent)
+    {
+        glGenFramebuffers(1, &framebuffer);
+        glBindFramebuffer(GL_FRAMEBUFFER, framebuffer);
+        glGenTextures(1, &texture);
+        glBindTexture(GL_TEXTURE_2D, texture);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, width, height,
+                     0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, texture, 0);
+        glGenRenderbuffers(1, &stencil);
+        glBindRenderbuffer(GL_RENDERBUFFER, stencil);
+        glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH24_STENCIL8, width, height);
+        glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT,
+                                  GL_RENDERBUFFER, stencil);
+        if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE)
+            throw std::runtime_error("test capture FBO incomplete");
+    }
+};
+
+inline void expect_capture_pixel(const std::vector<std::uint8_t>& pixels, int x, int y,
+                                 std::array<int, 4> expected,
+                                 int width = capture_extent, int height = capture_extent)
+{
+    if (pixels.size() != static_cast<std::size_t>(width) * height * 4U ||
+        x < 0 || x >= width || y < 0 || y >= height)
+        throw std::runtime_error("capture pixel readback extent mismatch");
+    const auto offset = static_cast<std::size_t>((height - 1 - y) * width + x) * 4U;
+    for (std::size_t channel = 0; channel < expected.size(); ++channel)
+        if (std::abs(static_cast<int>(pixels[offset + channel]) - expected[channel]) > 2)
+            throw std::runtime_error("capture pixel mismatch at " + std::to_string(x) + "," +
+                                     std::to_string(y) + " channel " + std::to_string(channel) +
+                                     ": " + std::to_string(pixels[offset + channel]) + " != " +
+                                     std::to_string(expected[channel]));
+}
+
+// Actual same-context layer draws: the two half-alpha children are captured
+// first, then the group is multiplied by 0.5 exactly once. No CPU copy is
+// involved except the final test oracle readback.
+inline void verify_group_pixels(Context& canvas, bool capture)
+{
+    canvas.remove_rect_mask();
+    canvas.set_clear_color(color(0, 0, 0, 0));
+    canvas.set_fill_color(color(0, 255, 0, 128));
+    canvas.fill_rect(0, 0, 8, 20);
+
+    canvas.set_rect_mask(0, 0, 27, 22);
+    canvas.begin_layer(0.5f);
+    canvas.set_rect_mask(0, 0, 30, 18);
+    canvas.set_fill_color(color(255, 0, 0, 128));
+    canvas.fill_rect(2, 2, 18, 18);
+    const unsigned char blue[] = {0, 0, 255, 128};
+    auto& image = canvas.create_image(1, 1, 4, blue, sizeof(blue));
+    canvas.draw_image(12, 2, 18, 18, image);
+    canvas.end_layer();
+
+    // Parent clip still applies to following content.
+    canvas.set_fill_color(color(255, 255, 0, 255));
+    canvas.fill_rect(14, 10, 4, 4);
+    canvas.fill_rect(28, 4, 3, 3);
+    canvas.remove_rect_mask();
+
+    // Reuse the same texture after its prior composite, with a new clear.
+    canvas.begin_layer(0.25f);
+    canvas.set_fill_color(color(255, 255, 255, 255));
+    canvas.fill_rect(2, 24, 6, 6);
+    canvas.end_layer();
+    canvas.begin_layer(1.0f);
+    canvas.end_layer();
+
+    canvas.draw_frame();
+    auto pixels = canvas.read_pixels();
+    canvas.present_frame();
+    expect_capture_pixel(pixels, 5, 8, {64, 96, 0, capture ? 160 : 192});
+    expect_capture_pixel(pixels, 10, 8, {64, 0, 0, 64});
+    expect_capture_pixel(pixels, 15, 8, {32, 0, 64, 96});
+    expect_capture_pixel(pixels, 25, 8, {0, 0, 64, 64});
+    expect_capture_pixel(pixels, 28, 5, {0, 0, 0, 0});
+    expect_capture_pixel(pixels, 15, 19, {0, 0, 0, 0});
+    expect_capture_pixel(pixels, 15, 11, {255, 255, 0, 255});
+    expect_capture_pixel(pixels, 5, 26, {64, 64, 64, 64});
+
+    // Parent stencil clip and the layer's own stencil clip have separate
+    // attachments. Restore the parent clip both for composition and siblings.
+    canvas.set_clear_color(color(0, 0, 0, 0));
+    canvas.set_convex_mask({vec2(2, 2), vec2(30, 2), vec2(2, 30)});
+    canvas.begin_layer(0.5f);
+    canvas.set_convex_mask({vec2(2, 2), vec2(30, 2), vec2(30, 30)});
+    canvas.set_fill_color(color(255, 0, 255, 255));
+    canvas.fill_rect(0, 0, 32, 32);
+    canvas.end_layer();
+    canvas.set_fill_color(color(0, 255, 0, 255));
+    canvas.fill_rect(24, 24, 5, 5);
+    canvas.remove_rect_mask();
+    canvas.draw_frame();
+    pixels = canvas.read_pixels();
+    canvas.present_frame();
+    expect_capture_pixel(pixels, 15, 5, {128, 0, 128, 128});
+    expect_capture_pixel(pixels, 5, 20, {0, 0, 0, 0});
+    expect_capture_pixel(pixels, 26, 26, {0, 0, 0, 0});
+
+    bool bad_opacity = false;
+    try { canvas.begin_layer(-0.1f); }
+    catch (const std::invalid_argument&) { bad_opacity = true; }
+    if (!bad_opacity)
+        throw std::runtime_error("invalid layer opacity accepted");
+    bool unmatched_end = false;
+    try { canvas.end_layer(); }
+    catch (const std::logic_error&) { unmatched_end = true; }
+    if (!unmatched_end)
+        throw std::runtime_error("unmatched layer end accepted");
+
+    canvas.set_clear_color(color(0, 0, 0, 0));
+    canvas.begin_layer(0.0f);
+    bool unbalanced = false;
+    try { canvas.draw_frame(); }
+    catch (const std::logic_error&) { unbalanced = true; }
+    if (!unbalanced)
+        throw std::runtime_error("unbalanced layer scope accepted");
+    canvas.set_fill_color(color(255, 255, 255, 255));
+    canvas.fill_rect(0, 0, 32, 32);
+    canvas.end_layer();
+    canvas.draw_frame();
+    pixels = canvas.read_pixels();
+    canvas.present_frame();
+    expect_capture_pixel(pixels, 15, 15, {0, 0, 0, 0});
+}
+
+// Independently computed nested source-over: red at 0.5 under opaque blue
+// in an inner 0.5 group, then outer 0.5 => (32,0,64,96) in overlap.
+inline void verify_nested_pixels(Context& canvas)
+{
+    canvas.set_clear_color(color(0, 0, 0, 0));
+    canvas.set_rect_mask(0, 0, 28, 28);
+    canvas.begin_layer(0.5f);
+    canvas.set_fill_color(color(255, 0, 0, 128));
+    canvas.fill_rect(2, 2, 18, 18);
+    canvas.set_rect_mask(0, 0, 24, 20);
+    canvas.begin_layer(0.5f);
+    bool depth_rejected = false;
+    try { canvas.begin_layer(0.5f); }
+    catch (const std::length_error&) { depth_rejected = true; }
+    if (!depth_rejected)
+        throw std::runtime_error("layer depth limit not enforced");
+    canvas.set_rect_mask(0, 0, 30, 14);
+    canvas.set_fill_color(color(0, 0, 255, 255));
+    canvas.fill_rect(12, 2, 18, 18);
+    canvas.end_layer();
+
+    canvas.set_fill_color(color(0, 255, 0, 255));
+    canvas.fill_rect(22, 15, 6, 4);
+    canvas.remove_rect_mask();
+    canvas.set_fill_color(color(255, 255, 255, 255));
+    canvas.fill_rect(29, 2, 2, 4);
+    canvas.end_layer();
+    canvas.remove_rect_mask();
+    canvas.draw_frame();
+    auto pixels = canvas.read_pixels();
+    canvas.present_frame();
+    expect_capture_pixel(pixels, 5, 8, {64, 0, 0, 64});
+    expect_capture_pixel(pixels, 15, 8, {32, 0, 64, 96});
+    expect_capture_pixel(pixels, 22, 8, {0, 0, 64, 64});
+    expect_capture_pixel(pixels, 25, 8, {0, 0, 0, 0});
+    expect_capture_pixel(pixels, 15, 16, {64, 0, 0, 64});
+    expect_capture_pixel(pixels, 23, 16, {0, 128, 0, 128});
+    expect_capture_pixel(pixels, 26, 16, {0, 0, 0, 0});
+    expect_capture_pixel(pixels, 30, 3, {0, 0, 0, 0});
+
+    // Distinct stencil attachments at every depth, including a convex outer
+    // clip that must survive an inner convex clip and subsequent sibling.
+    canvas.set_convex_mask({vec2(2,2), vec2(30,2), vec2(2,30)});
+    canvas.begin_layer(1.0f);
+    canvas.set_convex_mask({vec2(2,2), vec2(30,2), vec2(30,30)});
+    canvas.begin_layer(0.5f);
+    canvas.set_rect_mask(0, 0, 32, 16);
+    canvas.set_fill_color(color(255, 0, 255, 255));
+    canvas.fill_rect(0, 0, 32, 32);
+    canvas.end_layer();
+    canvas.set_fill_color(color(0, 255, 0, 255));
+    canvas.fill_rect(4, 18, 4, 4);
+    canvas.end_layer();
+    canvas.remove_rect_mask();
+    canvas.draw_frame();
+    pixels = canvas.read_pixels();
+    canvas.present_frame();
+    expect_capture_pixel(pixels, 15, 5, {128, 0, 128, 128});
+    expect_capture_pixel(pixels, 5, 20, {0, 0, 0, 0});
+    expect_capture_pixel(pixels, 25, 20, {0, 0, 0, 0});
+}
+
+inline void verify_layer_resize(Context& canvas, CaptureExtent& extent)
+{
+    // Submit old targets, deliberately without readback or a CPU completion wait.
+    canvas.set_clear_color(color(0, 0, 0, 0));
+    canvas.begin_layer(1.0f);
+    canvas.begin_layer(1.0f);
+    canvas.set_fill_color(color(255, 0, 0, 255));
+    canvas.fill_rect(0, 0, 32, 32);
+    canvas.end_layer();
+    canvas.end_layer();
+    canvas.draw_frame();
+    canvas.present_frame();
+
+    CaptureFramebuffer resized;
+    extent = {48, 24};
+    resized.initialize(extent.width, extent.height);
+    canvas.resize_context(extent.width, extent.height);
+    canvas.set_metrics(CanvasMetrics{extent.width, extent.height});
+    canvas.begin_layer(0.5f);
+    canvas.begin_layer(0.5f);
+    canvas.set_fill_color(color(0, 0, 255, 255));
+    canvas.fill_rect(34, 4, 12, 16);
+    canvas.end_layer();
+    canvas.end_layer();
+    canvas.draw_frame();
+    auto pixels = canvas.read_pixels();
+    canvas.present_frame();
+    expect_capture_pixel(pixels, 40, 10, {0, 0, 64, 64}, 48, 24);
+    expect_capture_pixel(pixels, 5, 5, {0, 0, 0, 0}, 48, 24);
+
+    // Restore the host's original extent before releasing this borrowed FBO.
+    extent = {capture_extent, capture_extent};
+}
+
+template<class Factory>
+void verify_layer_budgets(Factory create)
+{
+    CaptureExtent extent;
+    ResourceLimits limits;
+    limits.max_layer_depth = 4;
+    limits.max_layer_pixels = 2U * capture_extent * capture_extent;
+    limits.max_layer_work_pixels = 3U * capture_extent * capture_extent;
+    limits.max_layers_per_frame = 8;
+    auto canvas = create(TargetAlphaMode::CanvasAdditive, extent, limits);
+    canvas->set_clear_color(color(0, 0, 0, 0));
+    canvas->begin_layer(1.0f);
+    canvas->begin_layer(1.0f);
+    bool aggregate_rejected = false;
+    try { canvas->begin_layer(1.0f); }
+    catch (const std::length_error&) { aggregate_rejected = true; }
+    if (!aggregate_rejected)
+        throw std::runtime_error("aggregate layer pixel budget not enforced");
+    canvas->set_fill_color(color(255, 0, 0, 255));
+    canvas->fill_rect(2, 2, 8, 8);
+    canvas->end_layer();
+    canvas->end_layer();
+    canvas->begin_layer(1.0f);
+    canvas->end_layer();
+    bool work_rejected = false;
+    try { canvas->begin_layer(1.0f); }
+    catch (const std::length_error&) { work_rejected = true; }
+    if (!work_rejected)
+        throw std::runtime_error("layer work budget not enforced");
+    canvas->draw_frame();
+    auto pixels = canvas->read_pixels();
+    canvas->present_frame();
+    expect_capture_pixel(pixels, 5, 5, {255, 0, 0, 255});
+    expect_capture_pixel(pixels, 20, 20, {0, 0, 0, 0});
+}
+
+// The actual backend draws a straight-alpha solid followed by an ordinary
+// image (Material path when enabled). Expectations are independent RGBA8 values.
+template<class Factory>
+void verify_capture_pixels(Factory create)
+{
+    CaptureFramebuffer target;
+    target.initialize();
+    for (const auto mode : {TargetAlphaMode::PremultipliedSourceOver,
+                            TargetAlphaMode::CanvasAdditive})
+    {
+        CaptureExtent extent;
+        ResourceLimits limits;
+        limits.max_layer_depth = 2;
+        auto canvas = create(mode, extent, limits);
+        const bool capture = mode == TargetAlphaMode::PremultipliedSourceOver;
+        canvas->set_clear_color(capture ? color(23, 45, 67, 0) : color(0, 0, 0, 0));
+        canvas->set_fill_color(color(255, 0, 0, 128));
+        canvas->fill_rect(2, 2, 18, 18);
+        const unsigned char blue[] = {0, 0, 255, 128};
+        auto& image = canvas->create_image(1, 1, 4, blue, sizeof(blue));
+        canvas->draw_image(12, 2, 18, 18, image);
+        canvas->draw_frame();
+        auto pixels = canvas->read_pixels();
+        canvas->present_frame();
+        expect_capture_pixel(pixels, 5, 8, {128, 0, 0, 128});
+        expect_capture_pixel(pixels, 15, 8, {64, 0, 128, capture ? 192 : 255});
+        expect_capture_pixel(pixels, 25, 8, {0, 0, 128, 128});
+        expect_capture_pixel(pixels, 1, 25, {0, 0, 0, 0});
+        verify_group_pixels(*canvas, capture);
+        verify_nested_pixels(*canvas);
+        if (capture)
+        {
+            // A previous scissor must not restrict the next transparent clear.
+            canvas->set_rect_mask(2, 2, 8, 8);
+            canvas->fill_rect(2, 2, 8, 8);
+            canvas->draw_frame();
+            canvas->present_frame();
+            canvas->set_clear_color(color(200, 100, 50, 128));
+            canvas->draw_frame();
+            pixels = canvas->read_pixels();
+            canvas->present_frame();
+            expect_capture_pixel(pixels, 5, 5, {100, 50, 25, 128});
+            expect_capture_pixel(pixels, 25, 25, {100, 50, 25, 128});
+
+            // The borrowed FBO cannot silently become the native surface.
+            glBindFramebuffer(GL_FRAMEBUFFER, 0);
+            bool rejected = false;
+            try { canvas->draw_frame(); }
+            catch (const std::logic_error&) { rejected = true; }
+            glBindFramebuffer(GL_FRAMEBUFFER, target.framebuffer);
+            if (!rejected)
+                throw std::runtime_error("capture accepted a changed framebuffer");
+        }
+        else
+            verify_layer_resize(*canvas, extent);
+    }
+    verify_layer_budgets(create);
+}
+} // namespace gcanvas::test
+
+#endif

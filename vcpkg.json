@@ -1,0 +1,74 @@
+{
+  "name": "gcanvas-desktop-sdk",
+  "version-semver": "0.0.1",
+  "vcpkg-configuration": {
+    "default-registry": {
+      "kind": "git",
+      "repository": "https://github.com/microsoft/vcpkg",
+      "reference": "5ee006c0f6b08462a0b1fe6005939b4ec57100a5",
+      "baseline": "5ee006c0f6b08462a0b1fe6005939b4ec57100a5"
+    }
+  },
+  "dependencies": [
+    {
+      "name": "freetype",
+      "default-features": false,
+      "features": [
+        "png"
+      ]
+    },
+    "zlib",
+    "stb",
+    "glfw3",
+    {
+      "name": "glad",
+      "features": [
+        "gl-api-43",
+        "extensions"
+      ]
+    },
+    {
+      "name": "glad",
+      "features": [
+        "wgl"
+      ],
+      "platform": "windows"
+    }
+  ],
+  "features": {
+    "shader": {
+      "description": "Shader model and image material runtime",
+      "dependencies": ["nlohmann-json", "picosha2"]
+    },
+    "svg": {
+      "description": "Optional PlutoSVG adapter",
+      "dependencies": ["plutosvg"]
+    },
+    "vulkan": {
+      "description": "Optional Vulkan renderer",
+      "dependencies": ["vulkan-headers", "vulkan-loader", "vulkan-memory-allocator"]
+    }
+  },
+  "overrides": [
+    {
+      "name": "freetype",
+      "version": "2.13.3",
+      "port-version": 0
+    },
+    {
+      "name": "zlib",
+      "version": "1.3.2",
+      "port-version": 2
+    },
+    {
+      "name": "glfw3",
+      "version": "3.4",
+      "port-version": 1
+    },
+    {
+      "name": "libpng",
+      "version": "1.6.59",
+      "port-version": 0
+    }
+  ]
+}

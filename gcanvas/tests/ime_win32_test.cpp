@@ -1,0 +1,168 @@
+#include "ime_win32.hpp"
+#include "native_callback_error_state.hpp"
+#include "window_listener_state.hpp"
+#include <imm.h>
+
+#include <memory>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+namespace
+{
+    int ordinary_chars = 0;
+
+    LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wp, LPARAM lp)
+    {
+        if (message == WM_CHAR)
+        {
+            ++ordinary_chars;
+            return 0;
+        }
+        return DefWindowProcW(window, message, wp, lp);
+    }
+
+    class NativeWindow
+    {
+    public:
+        NativeWindow()
+        {
+            WNDCLASSW cls{};
+            cls.lpfnWndProc = window_proc;
+            cls.hInstance = GetModuleHandleW(nullptr);
+            cls.lpszClassName = L"gCanvasImeNativeTest";
+            if (!RegisterClassW(&cls))
+                throw std::runtime_error("RegisterClassW failed");
+            window_ = CreateWindowExW(0, cls.lpszClassName, L"IME native regression",
+                                       WS_POPUP, 0, 0, 64, 64, nullptr, nullptr,
+                                       cls.hInstance, nullptr);
+            if (!window_)
+                throw std::runtime_error("CreateWindowExW failed");
+        }
+        ~NativeWindow()
+        {
+            DestroyWindow(window_);
+            UnregisterClassW(L"gCanvasImeNativeTest", GetModuleHandleW(nullptr));
+        }
+        HWND get() const { return window_; }
+    private:
+        HWND window_;
+    };
+
+    class NativeImmContext
+    {
+    public:
+        explicit NativeImmContext(HWND window) : window_(window), context_(ImmCreateContext())
+        {
+            if (!context_)
+                throw std::runtime_error("ImmCreateContext failed");
+            previous_ = ImmAssociateContext(window_, context_);
+        }
+        ~NativeImmContext()
+        {
+            ImmAssociateContext(window_, previous_);
+            ImmDestroyContext(context_);
+        }
+        HIMC get() const { return context_; }
+    private:
+        HWND window_;
+        HIMC context_;
+        HIMC previous_;
+    };
+
+    struct Record
+    {
+        gcanvas::text_input_kind kind;
+        std::uint64_t id;
+        std::string text;
+        std::optional<std::size_t> caret;
+    };
+}
+
+int main()
+{
+    using Kind = gcanvas::text_input_kind;
+    using Attr = gcanvas::composition_attribute;
+    // Exercise the actual native decoder with BMP + supplementary Unicode.
+    const std::wstring preedit{static_cast<wchar_t>(0x4e2d),
+        static_cast<wchar_t>(0xd83d), static_cast<wchar_t>(0xde42)};
+    const auto clauses = gcanvas::detail::decode_imm_clauses(preedit,
+        {ATTR_CONVERTED, ATTR_TARGET_NOTCONVERTED, ATTR_TARGET_NOTCONVERTED}, {0, 1, 3});
+    if (clauses.size() != 2 || clauses[0].begin != 0 || clauses[0].end != 3 ||
+        clauses[0].attribute != Attr::Converted || clauses[1].begin != 3 ||
+        clauses[1].end != 7 || clauses[1].attribute != Attr::TargetInput)
+        return 10;
+    try {
+        gcanvas::detail::decode_imm_clauses(preedit, {}, {0, 2, 3});
+        return 11;
+    } catch (const std::runtime_error&) {
+        // A clause may not split a UTF-16 surrogate pair.
+    }
+    NativeWindow window;
+    NativeImmContext native_context(window.get());
+    auto listeners = std::make_shared<gcanvas::detail::WindowListenerState>();
+    gcanvas::detail::NativeCallbackErrorState errors;
+    std::vector<Record> records;
+    auto subscription = listeners->subscribe_text([&](gcanvas::text_input_event event) {
+        records.push_back({event.kind, event.composition_id, std::string(event.text),
+                           event.composition_caret});
+    });
+    {
+        gcanvas::detail::Win32Ime ime(window.get(), *listeners, errors);
+        const auto send = [&](UINT message, WPARAM wp = 0, LPARAM lp = 0) {
+            SendMessageW(window.get(), message, wp, lp);
+            errors.rethrow_pending();
+        };
+        send(WM_IME_STARTCOMPOSITION);
+        const auto first = ime.active_id();
+        if (!first) return 1;
+        ime.synchronize(first, POINT{17, 29});
+        CANDIDATEFORM candidate{};
+        if (!ImmGetCandidateWindow(native_context.get(), 0, &candidate) ||
+            candidate.dwStyle != CFS_CANDIDATEPOS ||
+            candidate.ptCurrentPos.x != 17 || candidate.ptCurrentPos.y != 29)
+            return 8;
+        ime.synchronize(first, POINT{35, 44});
+        if (!ImmGetCandidateWindow(native_context.get(), 0, &candidate) ||
+            candidate.ptCurrentPos.x != 35 || candidate.ptCurrentPos.y != 44)
+            return 9;
+        send(WM_IME_CHAR, 0x4e2d);
+        send(WM_IME_CHAR, 0xd83d);
+        send(WM_IME_CHAR, 0xde42);
+        send(WM_IME_ENDCOMPOSITION);
+        if (records.size() != 4 || ordinary_chars != 0 || ime.active_id() != 0)
+            return 2;
+        if (records[0].kind != Kind::CompositionStart || records[0].id != first ||
+            records[1].kind != Kind::Commit || records[1].id != first ||
+            records[1].text != "\xe4\xb8\xad" ||
+            records[2].kind != Kind::Commit || records[2].id != first ||
+            records[2].text != "\xf0\x9f\x99\x82" ||
+            records[3].kind != Kind::CompositionEnd || records[3].id != first)
+            return 3;
+
+        send(WM_IME_STARTCOMPOSITION);
+        const auto second = ime.active_id();
+        send(WM_IME_COMPOSITION, 0, 0);
+        send(WM_IME_ENDCOMPOSITION);
+        if (second <= first || records.size() != 7 ||
+            records[5].kind != Kind::CompositionUpdate || records[5].id != second ||
+            !records[5].text.empty() || records[5].caret.has_value() ||
+            records[6].kind != Kind::CompositionEnd || records[6].caret.has_value())
+            return 4;
+
+        send(WM_IME_CHAR, 0x6587);
+        if (records.size() != 8 || records.back().kind != Kind::Commit ||
+            records.back().id != 0 || records.back().text != "\xe6\x96\x87")
+            return 5;
+        send(WM_CHAR, 'a');
+        if (ordinary_chars != 1 || records.size() != 8)
+            return 6;
+    }
+
+    // Native subclass retirement: the real HWND no longer dispatches to the
+    // released adapter. Ordinary window messages still reach its owner.
+    SendMessageW(window.get(), WM_IME_STARTCOMPOSITION, 0, 0);
+    SendMessageW(window.get(), WM_CHAR, 'b', 0);
+    errors.rethrow_pending();
+    return ordinary_chars == 2 && records.size() == 8 ? 0 : 7;
+}

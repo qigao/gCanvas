@@ -1,0 +1,37 @@
+{
+  "name": "gcanvas_font_discovery",
+  "kind": "static",
+  "when": { "config": ["release", "gpu", "vulkan", "shader", "shader-vulkan"] },
+  "sources": { "files": ["discovery.c"] },
+  "public": { "includeDirs": ["../include"] },
+  "private": { "deps": ["gcanvas_freetype"] },
+  "variants": [
+    {
+      "when": { "os": "windows" },
+      "sources": { "files": ["win32.c"] },
+      "private": { "libs": ["gdi32"] }
+    },
+    {
+      "when": { "os": "linux" },
+      "sources": { "files": ["posix.c", "linux.c"] },
+      "private": { "defines": { "_POSIX_C_SOURCE": "200809L" }, "libs": ["fontconfig"] }
+    },
+    {
+      "when": { "os": "macos" },
+      "sources": { "files": ["posix.c", "darwin.c"] },
+      "private": {
+        "defines": { "_DARWIN_C_SOURCE": null },
+        "linkFlags": ["-Wl,-framework,CoreText", "-Wl,-framework,CoreFoundation"]
+      }
+    }
+  ],
+  "targets": {
+    "gcanvas_font_discovery_test": {
+      "kind": "executable",
+      "when": { "config": ["release", "gpu", "vulkan", "shader", "shader-vulkan"] },
+      "sources": { "files": ["test.c"] },
+      "private": { "deps": ["gcanvas_font_discovery", "gcanvas_freetype"] },
+      "test": { "name": "gcanvas_font_discovery", "labels": ["gcanvas"] }
+    }
+  }
+}

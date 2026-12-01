@@ -1,0 +1,154 @@
+{
+  "include": [
+    "dependencies.json",
+    "font_discovery/module.json",
+    "shaders/module.json",
+    "examples/module.json",
+    "tests/module.json"
+  ],
+  "targets": {
+    "gcanvas_core": {
+      "kind": "static",
+      "when": { "config": ["release", "gpu", "vulkan", "svg", "gles", "shader", "shader-vulkan"] },
+      "sources": { "files": [
+        "src/color.cpp",
+        "src/context.cpp",
+        "src/font.cpp",
+        "src/image.cpp",
+        "src/path.cpp",
+        "src/path_tessellator.cpp",
+        "src/vec2.cpp"
+      ] },
+      "public": { "includeDirs": ["include"] },
+      "private": { "deps": ["gcanvas_freetype", "gcanvas_stb"] },
+      "variants": [{
+        "when": { "config": ["shader", "shader-vulkan"] },
+        "public": { "defines": { "GCANVAS_ENABLE_SHADER_RUNTIME": "1" } }
+      }]
+    },
+    "gcanvas_opengl": {
+      "kind": "static",
+      "when": { "config": ["release", "gpu", "vulkan", "shader", "shader-vulkan"] },
+      "sources": { "files": [
+        "src/backends/gl/context_impl_gl.cpp",
+        "src/backends/gl/font_impl_gl.cpp",
+        "src/backends/gl/image_impl_gl.cpp",
+        "src/backends/opengl/context_opengl.cpp",
+        "src/backends/opengl/desktop_gl_runtime.cpp"
+      ] },
+      "public": { "deps": ["gcanvas_core"] },
+      "private": {
+        "includeDirs": ["src", "src/backends/gl", "src/backends/opengl"],
+        "defines": { "GCANVAS_GL_DESKTOP": "1" },
+        "deps": ["gcanvas_freetype", "gcanvas_stb", "gcanvas_glad"]
+      },
+      "variants": [{
+        "when": { "config": ["shader", "shader-vulkan"] },
+        "public": { "deps": ["gcanvas_shader_runtime"] }
+      }]
+    },
+    "gcanvas_opengles": {
+      "kind": "static",
+      "when": { "os": "linux", "config": "gles" },
+      "sources": { "files": [
+        "src/backends/gl/context_impl_gl.cpp",
+        "src/backends/gl/font_impl_gl.cpp",
+        "src/backends/gl/image_impl_gl.cpp",
+        "src/backends/opengles/context_opengles.cpp",
+        "src/backends/opengles/gles_runtime.cpp",
+        "src/backends/opengles/gles_shader_source.cpp"
+      ] },
+      "public": { "deps": ["gcanvas_core"] },
+      "private": {
+        "includeDirs": ["src", "src/backends/gl", "src/backends/opengles"],
+        "defines": { "GCANVAS_GL_GLES": "1" },
+        "deps": ["gcanvas_freetype", "gcanvas_stb"],
+        "libs": ["GLESv2"]
+      }
+    },
+    "gcanvas_vulkan": {
+      "kind": "static",
+      "when": { "config": ["vulkan", "shader-vulkan"] },
+      "sources": { "files": [
+        "src/backends/vulkan/context_impl_vulkan.cpp",
+        "src/backends/vulkan/font_impl_vulkan.cpp",
+        "src/backends/vulkan/image_impl_vulkan.cpp",
+        "src/backends/vulkan/vertex.cpp",
+        "src/backends/vulkan/vma.cpp",
+        "src/backends/vulkan/vulkan_shared_info.cpp",
+        "src/backends/vulkan/vulkan_utils.cpp"
+      ] },
+      "public": { "deps": ["gcanvas_core", "gcanvas_vulkan_headers"] },
+      "private": {
+        "includeDirs": ["src", "src/backends/vulkan"],
+        "deps": ["gcanvas_freetype", "gcanvas_stb", "gcanvas_vma", "gcanvas_vulkan_loader"]
+      },
+      "variants": [{
+        "when": { "config": "shader-vulkan" },
+        "sources": { "files": ["src/backends/vulkan/material_renderer_vulkan.cpp"] },
+        "public": { "deps": ["gcanvas_shader_runtime"] }
+      }]
+    },
+    "gcanvas_svg": {
+      "kind": "static",
+      "when": { "config": "svg" },
+      "sources": { "files": ["src/svg.cpp"] },
+      "public": { "deps": ["gcanvas_core"] },
+      "private": { "deps": ["gcanvas_plutosvg"] }
+    },
+    "gcanvas_window": {
+      "kind": "static",
+      "when": { "os": ["windows", "linux"], "config": ["release", "gpu", "vulkan", "shader", "shader-vulkan"] },
+      "sources": { "files": ["src/event.cpp", "src/window_impl.cpp"] },
+      "public": { "deps": ["gcanvas_core", "gcanvas_opengl"] },
+      "private": {
+        "includeDirs": ["src"],
+        "defines": { "GCANVAS_HAS_OPENGL": "1" },
+        "deps": ["gcanvas_glfw", "gcanvas_stb"]
+      },
+      "variants": [
+        {
+          "when": { "os": "windows" },
+          "sources": { "files": ["src/ime_win32.cpp"] },
+          "private": { "libs": ["user32", "imm32", "comctl32"] }
+        },
+        {
+          "when": { "os": "linux" },
+          "private": { "defines": { "GCANVAS_HAS_X11": "1" }, "libs": ["X11", "xkbcommon"] }
+        },
+        {
+          "when": { "config": ["vulkan", "shader-vulkan"] },
+          "public": { "deps": ["gcanvas_vulkan"] },
+          "private": { "defines": { "GCANVAS_HAS_VULKAN": "1" } }
+        }
+      ]
+    },
+    "gcanvas": {
+      "kind": "header_only",
+      "when": { "config": ["release", "gpu", "vulkan", "svg", "gles", "shader", "shader-vulkan"] },
+      "public": { "deps": ["gcanvas_core"] },
+      "variants": [
+        {
+          "when": { "config": ["release", "gpu", "vulkan", "shader", "shader-vulkan"] },
+          "public": { "deps": ["gcanvas_opengl"] }
+        },
+        {
+          "when": { "os": ["windows", "linux"], "config": ["release", "gpu", "vulkan", "shader", "shader-vulkan"] },
+          "public": { "deps": ["gcanvas_window"] }
+        },
+        {
+          "when": { "config": ["vulkan", "shader-vulkan"] },
+          "public": { "deps": ["gcanvas_vulkan"] }
+        },
+        {
+          "when": { "config": "svg" },
+          "public": { "deps": ["gcanvas_svg"] }
+        },
+        {
+          "when": { "os": "linux", "config": "gles" },
+          "public": { "deps": ["gcanvas_opengles"] }
+        }
+      ]
+    }
+  }
+}

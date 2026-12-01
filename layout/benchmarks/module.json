@@ -1,0 +1,18 @@
+{
+  "targets": {
+    "graphlayout_stress_compare": {
+      "kind": "executable",
+      "when": { "config": "layout-benchmarks" },
+      "sources": { "files": ["stress_compare.cpp"] },
+      "private": { "deps": ["graph_stress_gradient", "graph_stress_smacof"] }
+    },
+    "graphlayout_force_compare": {
+      "kind": "executable",
+      "when": { "config": "layout-benchmarks" },
+      "sources": { "files": ["force_compare.cpp"] },
+      "private": {
+        "deps": ["graph_force", "graph_stress_gradient", "graph_stress_smacof"]
+      }
+    }
+  }
+}

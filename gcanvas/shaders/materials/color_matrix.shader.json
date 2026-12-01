@@ -1,0 +1,38 @@
+{
+  "asset_abi": 1,
+  "name": "gcanvas.image.color_matrix",
+  "profile": "portable-fragment-v1",
+  "entry": "fragmentMain",
+  "source": "color_matrix.slang",
+  "optimization": "O2",
+  "schema": {
+    "id": "gcanvas.image.color_matrix.parameters.v1",
+    "cpp_name": "ColorMatrixParams",
+    "fields": [
+      {
+        "name": "matrix",
+        "id": "gcanvas.image.color_matrix.matrix",
+        "type": "float4x4",
+        "default": [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]
+      },
+      {
+        "name": "bias",
+        "id": "gcanvas.image.color_matrix.bias",
+        "type": "float4",
+        "default": [0, 0, 0, 0]
+      }
+    ]
+  },
+  "resources": {
+    "image": {"name": "sourceImage", "id": "gcanvas.image.color_matrix.source"},
+    "sampler": {"name": "sourceSampler", "id": "gcanvas.image.color_matrix.sampler"}
+  },
+  "contract": {
+    "uv": "normalized-image",
+    "input_color": "sampled-components",
+    "input_alpha": "straight",
+    "output_color": "sampled-components",
+    "output_alpha": "straight",
+    "coverage": "renderer-owned"
+  }
+}

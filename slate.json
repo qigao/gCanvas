@@ -1,0 +1,66 @@
+{
+  "version": "0.0.1",
+  "include": ["slates/Platforms.json"],
+  "modules": ["gcanvas", "layout"],
+  "env": [
+    "GCANVAS_VCPKG_INSTALLED_DIR",
+    "GCANVAS_VCPKG_ROOT",
+    "VSDEVCMD_BAT",
+    "LLVM_MINGW_ROOT"
+  ],
+  "defaultPreset": "release",
+  "tools": {
+    "restore-dependencies": {
+      "program": "${envPath:GCANVAS_VCPKG_ROOT}/vcpkg${host:exe}",
+      "args": [
+        "install",
+        "--x-manifest-root=$root",
+        "--x-install-root=${envPath:GCANVAS_VCPKG_INSTALLED_DIR}"
+      ],
+      "env": { "VCPKG_ROOT": "${envPath:GCANVAS_VCPKG_ROOT}" },
+      "description": "Install the pinned gCanvas dependencies for the requested vcpkg triplet"
+    },
+    "restore-shader-sdk": {
+      "program": "python",
+      "args": ["$root/gcanvas/sdk/restore_shader_sdk.py", "$root/build/shader-sdk"],
+      "description": "Restore the SaltsBase SDK and CMeta sources for the Windows LLVM-MinGW shader build"
+    }
+  },
+  "presets": {
+    "optimized": {
+      "cStd": "c11",
+      "cxxStd": "c++17",
+      "defines": { "NDEBUG": null },
+      "options": {
+        "optimization": "speed",
+        "exceptions": true,
+        "rtti": true,
+        "runtimeLib": "dynamic"
+      }
+    },
+    "release": { "inherits": "optimized", "config": "release" },
+    "release-msvc": {
+      "inherits": "release",
+      "targetPlatform": "windows-x64",
+      "toolchain": "msvc-x64",
+      "vsDevCmd": "${envPath:VSDEVCMD_BAT}"
+    },
+    "release-mingw": {
+      "inherits": "release",
+      "targetPlatform": "windows-x64",
+      "toolchain": "llvm-mingw-x64"
+    },
+    "shader-mingw": {
+      "inherits": "release-mingw",
+      "config": "shader",
+      "toolchain": "llvm-mingw-shader-x64"
+    },
+    "shader-vulkan-mingw": { "inherits": "shader-mingw", "config": "shader-vulkan" },
+    "gpu": { "inherits": "release", "config": "gpu" },
+    "vulkan": { "inherits": "release", "config": "vulkan" },
+    "svg": { "inherits": "release", "config": "svg" },
+    "gles": { "inherits": "release", "config": "gles" },
+    "layout": { "inherits": "optimized", "config": "layout" },
+    "layout-benchmarks": { "inherits": "layout", "config": "layout-benchmarks" }
+  }
+}
