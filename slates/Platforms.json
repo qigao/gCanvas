@@ -43,7 +43,7 @@
       "os": "macos",
       "arch": "arm64",
       "toolchains": [{
-        "id": "clang",
+        "id": "apple-clang",
         "vcpkgTriplet": "arm64-osx",
         "vcpkgRoot": "${envPath:GCANVAS_VCPKG_INSTALLED_DIR}"
       }]
@@ -76,6 +76,14 @@
       "cc": "clang",
       "cxx": "clang++",
       "ar": "ar",
+      "ld": "clang++"
+    },
+    "apple-clang": {
+      "driver": "clang",
+      "hostOs": "macos",
+      "cc": "clang",
+      "cxx": "clang++",
+      "ar": "llvm-ar",
       "ld": "clang++"
     },
     "llvm-mingw-shader-x64": {

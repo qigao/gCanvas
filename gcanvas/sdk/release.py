@@ -10,15 +10,7 @@ import subprocess
 import tarfile
 
 
-from contract import COMPONENTS, PROFILES, freetype_identity
-
-REQUIRED_WORKFLOWS = (
-    "gCanvas native SDK",
-    "Stun runtime conformance",
-    "gCanvas OpenGLES runtime",
-    "gCanvas Android EGL compile",
-    "gCanvas Android runtime",
-)
+from contract import PROFILES, freetype_identity, project_version, sdk_targets
 
 
 def gh_json(*args):
@@ -42,6 +34,7 @@ def main():
     require(re.fullmatch(r"[0-9a-f]{40}", args.head), "Exact producer HEAD required")
     require(re.fullmatch(r"[0-9a-f]{40}", args.target), "Exact release commit required")
     require(re.fullmatch(r"\d+\.\d+\.\d+", args.version), "Numeric SDK version required")
+    require(args.version == project_version(), "Release version differs from project manifests")
     require(args.run_id > 0, "Positive producer run ID required")
 
     # A squash merge may change the commit hash, never the tested source tree.
@@ -50,31 +43,18 @@ def main():
     target_tree = gh_json("api", f"{repo}/git/commits/{args.target}")["tree"]["sha"]
     require(source_tree == target_tree, "Release target differs from tested source tree")
 
-    pages = gh_json(
-        "api", "--paginate", "--slurp",
-        f"{repo}/actions/runs?head_sha={args.head}&event=pull_request&per_page=100",
-    )
-    latest = {}
-    for page in pages:
-        for run in page["workflow_runs"]:
-            if run["head_sha"] != args.head:
-                continue
-            previous = latest.get(run["name"])
-            if previous is None or run["id"] > previous["id"]:
-                latest[run["name"]] = run
-    evidence = {}
-    for name in REQUIRED_WORKFLOWS:
-        run = latest.get(name)
-        require(run and run["status"] == "completed" and run["conclusion"] == "success",
-                f"Exact-head native workflow is not successful: {name}")
-        evidence[name] = run["id"]
-    require(evidence["gCanvas native SDK"] == args.run_id,
-            "Selected SDK run is not the successful latest exact-head producer")
+    run = gh_json("api", f"{repo}/actions/runs/{args.run_id}")
+    require(run["name"] == "gCanvas native SDK" and
+            run["path"].split("@", 1)[0] == ".github/workflows/native-sdk.yml" and
+            run["head_sha"] == args.head and run["status"] == "completed" and
+            run["conclusion"] == "success",
+            "The selected run must be the successful native SDK workflow for the tested commit")
 
     args.output.mkdir(parents=True, exist_ok=False)
     files = []
     packages = {}
     for profile, triplet in PROFILES.items():
+        components = list(sdk_targets(profile))
         directory = args.output / profile
         directory.mkdir()
         artifact = f"gcanvas-sdk-{profile}-{args.head}"
@@ -98,13 +78,24 @@ def main():
                     "Invalid installed dependency status record")
             with package.extractfile(member) as stream:
                 freetype = freetype_identity(stream.read().decode("utf-8"), triplet)
+            require(set(provenance["archives"]) == set(components),
+                    f"Unexpected archive components for {profile}")
+            for library in provenance["archives"].values():
+                require(re.fullmatch(r"[A-Za-z0-9_.-]+\.(a|lib)", library) and
+                        package.getmember(f"lib/{library}").isfile(),
+                        f"Missing static library {library} for {profile}")
+            for path in ("include/gcanvas/font_discovery.h",
+                         "lib/cmake/gCanvas/gCanvasConfig.cmake",
+                         "lib/cmake/gCanvas/gCanvasConfigVersion.cmake",
+                         "share/licenses/gCanvas/LICENSE"):
+                require(package.getmember(path).isfile(), f"Missing SDK file {path} for {profile}")
         require(provenance["product"] == "gCanvas" and
                 provenance["version"] == args.version and
                 provenance["source_commit"] == args.head and
                 provenance["profile"] == profile and
                 provenance["vcpkg_triplet"] == triplet and
                 provenance["build_configuration"] == "Release" and
-                provenance["components"] == COMPONENTS and
+                provenance["components"] == components and
                 provenance["freetype"] == freetype and
                 provenance["shader_runtime"] is False,
                 f"SDK identity mismatch for {profile}")
@@ -121,7 +112,7 @@ def main():
         "release_commit": args.target,
         "source_tree": source_tree,
         "producer_run": args.run_id,
-        "native_workflows": evidence,
+        "native_workflows": {run["name"]: run["id"]},
         "packages": packages,
     }, indent=2) + "\n", encoding="utf-8")
     sums = args.output / "SHA256SUMS"
@@ -133,15 +124,14 @@ def main():
         f"Native desktop OpenGL SDK {args.version}\n\n"
         f"Tested source: `{args.head}`. Release commit: `{args.target}`.\n"
         f"Producer and native qualification: https://github.com/{args.repository}/actions/runs/{args.run_id}\n\n"
-        "Static Core, OpenGL, Window and FontDiscovery libraries. Windows x64 LLVM-MinGW, "
-        "Linux x64/arm64 Clang and macOS arm64 Apple Clang. "
-        "Linux real GL pixels qualified; Windows/macOS hosted tests qualify native libraries and fonts, not GPU pixel parity. "
-        "No ShaderRuntime, Vulkan, GLES, AndroidEGL, FlexUI or third-party binaries in these SDK archives. "
-        "FreeType 2.13.3#0; the manifest records its actual ABI. "
-        "Select one compatible downstream dependency graph. Exact source, dependency and SHA256 records "
-        "are in the attached manifest.\n", encoding="utf-8")
+        "Static Core, OpenGL and FontDiscovery libraries for Windows x64 LLVM-MinGW, "
+        "Linux x64 and ARM64 Clang, and macOS ARM64 Apple Clang. "
+        "Windows and Linux packages also include Window.\n\n"
+        "The matrix runs native and relocated SDK tests. Linux also runs OpenGL pixel tests under Mesa. "
+        "The attached manifest records each archive's components, checksum, toolchain and FreeType 2.13.3#0 ABI. "
+        "Use the recorded ABI with your downstream dependencies.\n", encoding="utf-8")
 
-    tag = f"gcanvas-v{args.version}"
+    tag = f"v{args.version}"
     # Do not silently attach assets to a pre-existing tag or replace a release.
     tags = subprocess.check_output(
         ["git", "ls-remote", "--tags", "origin", f"refs/tags/{tag}"], text=True)
@@ -151,6 +141,11 @@ def main():
                     "--notes-file", str(notes), "--draft",
                     *[str(p) for p in files], str(manifest), str(sums)], check=True)
     # Only publish after every checked asset was attached to the draft.
+    draft = gh_json("release", "view", tag, "--repo", args.repository, "--json", "assets,isDraft")
+    require(draft["isDraft"] and
+            {asset["name"] for asset in draft["assets"] if asset["state"] == "uploaded"} ==
+            {path.name for path in files} | {manifest.name, sums.name},
+            "The draft does not contain the complete SDK matrix")
     subprocess.run(["gh", "release", "edit", tag, "--repo", args.repository,
                     "--draft=false"], check=True)
 

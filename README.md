@@ -75,6 +75,11 @@ The shader targets use the SaltsBase 0.1.14 core SDK and compile CMeta's
 [gCanvas reference](gcanvas/README.md) ·
 [GraphLayout reference](layout/README.md)
 
+## Native SDK releases
+
+Select the desktop archive for your operating system, CPU and compiler ABI.
+The packages include the independent FontDiscovery C API. [Native SDK packages](gcanvas/sdk/README.md)
+
 ## Licenses
 
 The standalone repository retains the license files from the original project

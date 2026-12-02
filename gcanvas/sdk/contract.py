@@ -1,22 +1,46 @@
 """Canonical native desktop SDK identity shared by packaging and publication."""
 
+import json
+from pathlib import Path
+
+
+ROOT = Path(__file__).resolve().parents[2]
+
 PROFILES = {
     "windows-llvm-mingw-x64": "qigao-x64-windows-llvm-mingw",
     "linux-clang-x64": "x64-linux",
     "linux-clang-arm64": "arm64-linux",
     "macos-clang-arm64": "arm64-osx",
 }
-COMPONENTS = ["Core", "OpenGL", "Window", "FontDiscovery"]
+TARGETS = {
+    "Core": "gcanvas_core",
+    "OpenGL": "gcanvas_opengl",
+    "Window": "gcanvas_window",
+    "FontDiscovery": "gcanvas_font_discovery",
+}
 
-import json
-from pathlib import Path
+
+def sdk_targets(profile):
+    if profile not in PROFILES:
+        raise SystemExit(f"Unsupported native SDK profile: {profile}")
+    return {component: target for component, target in TARGETS.items()
+            if component != "Window" or not profile.startswith("macos-")}
+
+
+def manifest():
+    return json.loads((ROOT / "vcpkg.json").read_text(encoding="utf-8"))
+
+
+def project_version():
+    version = json.loads((ROOT / "slate.json").read_text(encoding="utf-8"))["version"]
+    if manifest()["version-semver"] != version:
+        raise SystemExit("The Slate and vcpkg project versions differ")
+    return version
 
 
 def freetype_identity(status, triplet):
     """Read the producer's installed core package identity, not a version guess."""
-    manifest_path = Path(__file__).resolve().parents[2] / "vcpkg.json"
-    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-    expected = next(p for p in manifest["overrides"] if p["name"] == "freetype")
+    expected = next(p for p in manifest()["overrides"] if p["name"] == "freetype")
     cores = []
     for paragraph in status.split("\n\n"):
         fields = dict(
