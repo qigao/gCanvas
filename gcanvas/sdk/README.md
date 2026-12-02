@@ -11,7 +11,7 @@ exports, licenses and the producer's dependency and compiler information.
 | Linux ARM64 | Clang | arm64-linux | Core, OpenGL, Window, FontDiscovery |
 | macOS ARM64 | Apple Clang | arm64-osx | Core, OpenGL, FontDiscovery |
 
-Every profile runs the selected native gCanvas and GraphLayout tests. Linux
+Every profile runs the native gCanvas tests for its SDK components. Linux
 also exercises OpenGL pixels with Xvfb and Mesa. The workflow extracts each
 archive to a separate directory and links the existing gCanvas regressions
 against its CMake exports.

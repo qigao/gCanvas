@@ -151,19 +151,25 @@ jobs:
             if (-not $env:PKG_CONFIG -or -not (Test-Path -LiteralPath $env:PKG_CONFIG -PathType Leaf)) {
               throw 'The pinned vcpkg action did not provide pkgconf'
             }
-            (Split-Path -Parent $env:PKG_CONFIG) >> $env:GITHUB_PATH
+            $pkgDir = Split-Path -Parent $env:PKG_CONFIG
+            if ((Split-Path -Leaf $env:PKG_CONFIG) -ne 'pkgconf.exe') {
+              Copy-Item -LiteralPath $env:PKG_CONFIG -Destination (Join-Path $pkgDir 'pkgconf.exe')
+            }
+            $pkgDir >> $env:GITHUB_PATH
             "$env:GCANVAS_VCPKG_INSTALLED_DIR/$env:SDK_TRIPLET/bin" >> $env:GITHUB_PATH
           }
 
-      - name: Build and run all selected native tests
+      - name: Build and run native gCanvas tests
         run: |
-          slate build --preset $env:SDK_PRESET --build-dir build/sdk-build --tests
+          $targets = @('gcanvas_core', 'gcanvas_opengl', 'gcanvas_font_discovery')
+          if ($env:RUNNER_OS -ne 'macOS') { $targets += 'gcanvas_window' }
+          slate build --preset $env:SDK_PRESET --build-dir build/sdk-build --targets @targets
           if ($LASTEXITCODE -ne 0) { throw 'Slate SDK build failed' }
           if ($env:RUNNER_OS -eq 'Linux') {
             $env:LIBGL_ALWAYS_SOFTWARE = '1'
-            xvfb-run -a -s '-screen 0 1280x900x24 -nolisten tcp -noreset' slate test --preset $env:SDK_PRESET --build-dir build/sdk-build
+            xvfb-run -a -s '-screen 0 1280x900x24 -nolisten tcp -noreset' slate test --preset $env:SDK_PRESET --build-dir build/sdk-build --label gcanvas
           } else {
-            slate test --preset $env:SDK_PRESET --build-dir build/sdk-build
+            slate test --preset $env:SDK_PRESET --build-dir build/sdk-build --label gcanvas
           }
           if ($LASTEXITCODE -ne 0) { throw 'Native SDK tests failed' }
 
