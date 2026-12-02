@@ -327,6 +327,30 @@ void run(){
     }
     {
         auto f=quad(false);
+        f.l.nodes[0].x=0x1p-50;
+        f.g.nodes.push_back({"neighbor",20,1});
+        f.l.nodes.push_back({10,8,20,1});
+        // The east face rounds to 10 in double, which is also the port anchor.
+        check(audited(f).crossing_count==0,"rounded east face admits the exact outward port");
+        Layout moved;Routes routes;TopologyReport report;
+        check(static_cast<bool>(move_topology_preserving(f.g,f.l,f.ports,f.routes,
+                    f.l,moved,routes,{},&report)) && report.accepted_fraction==1,
+              "stationary motion reuses the same rounded rectangle face");
+        auto desired=f.l;
+        desired.nodes[0].x=-0x1p-50;
+        check(static_cast<bool>(move_topology_preserving(f.g,f.l,f.ports,f.routes,
+                    desired,moved,routes,{},&report)) && report.accepted_fraction==1,
+              "moving a node within the same rounded face retains its measured port");
+        f.g.nodes.push_back({"obstacle",20,1});
+        f.l.nodes.push_back({40,4,20,1});
+        check(audited(f).crossing_count==0,"contact with an open rectangle face is legal");
+        f.l.nodes.back().y=std::nextafter(4.0,5.0);
+        TopologySignature signature;
+        check(audit_topology(f.g,f.l,f.ports,f.routes,signature).error==TopologyError::InvalidGeometry,
+              "one representable step beyond the face still counts as penetration");
+    }
+    {
+        auto f=quad(false);
         f.routes.edges[1].points={f.routes.edges[0].points[0],f.routes.edges[0].points[1]};
         TopologySignature s;
         const auto st=audit_topology(f.g,f.l,f.ports,f.routes,s);

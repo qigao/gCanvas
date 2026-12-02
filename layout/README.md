@@ -553,6 +553,10 @@ explicit measured N/E/S/W boundary ports, and baseline polyline connectors.
   reversal of crossing order, intermediate route contacts, impossible moves,
   bad ports, degenerate geometry, exhaustion and 48 deterministic graph moves.
 
+The auditor uses the same double-precision rectangle faces as the port
+anchors. The analytic guards interpolate those measured faces between the
+start and goal layouts, and terminal tracks follow the faces they touch.
+
 The auditor uses FMA-compensated determinants for endpoint orientations and
 proper-crossing denominators/numerators, following the same
 [Kahan product-residual formulation](https://perso.ens-lyon.fr/jean-michel.muller/MathsComp2015.pdf)

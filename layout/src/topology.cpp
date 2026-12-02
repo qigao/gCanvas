@@ -143,8 +143,8 @@ bool penetrates(Point a, Point b, const PlacedNode& box) {
     const Real delta[2] = {static_cast<Real>(b.x) - a.x,
                             static_cast<Real>(b.y) - a.y};
     const Real lower[2] = {box.x, box.y};
-    const Real upper[2] = {static_cast<Real>(box.x) + box.width,
-                           static_cast<Real>(box.y) + box.height};
+    // Use the same representable faces as the port anchors and overlap check.
+    const Real upper[2] = {box.x + box.width, box.y + box.height};
     for (std::size_t axis = 0; axis < 2; ++axis) {
         if (delta[axis] == 0.0L) {
             if (origin[axis] <= lower[axis] || origin[axis] >= upper[axis])

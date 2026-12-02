@@ -129,17 +129,18 @@ double earlier(Real first, const TopologyGuardOptions& o) {
 TopologyGuardStatus node_pair_bound(const PlacedNode& a, const PlacedNode& b,
                                     const PlacedNode& da, const PlacedNode& db,
                                     double& out, const TopologyGuardOptions& opt) {
+    // Measure the rectangle faces in double before computing their gaps.
     const std::array initial={
-        static_cast<Real>(b.x)+b.width-a.x,
-        static_cast<Real>(a.x)+a.width-b.x,
-        static_cast<Real>(b.y)+b.height-a.y,
-        static_cast<Real>(a.y)+a.height-b.y,
+        static_cast<Real>(b.x+b.width)-a.x,
+        static_cast<Real>(a.x+a.width)-b.x,
+        static_cast<Real>(b.y+b.height)-a.y,
+        static_cast<Real>(a.y+a.height)-b.y,
     };
     const std::array desired={
-        static_cast<Real>(db.x)+db.width-da.x,
-        static_cast<Real>(da.x)+da.width-db.x,
-        static_cast<Real>(db.y)+db.height-da.y,
-        static_cast<Real>(da.y)+da.height-db.y,
+        static_cast<Real>(db.x+db.width)-da.x,
+        static_cast<Real>(da.x+da.width)-db.x,
+        static_cast<Real>(db.y+db.height)-da.y,
+        static_cast<Real>(da.y+da.height)-db.y,
     };
     bool baseline_overlap=true;
     for (const auto slack:initial) baseline_overlap=baseline_overlap && slack>0.0L;
@@ -243,20 +244,30 @@ bool collinear_pair_bound(const TopologyPointTrack& a, const TopologyPointTrack&
 
 RelativePointMotion relative_motion(const TopologyPointTrack& p,
                                     const PlacedNode& box, const PlacedNode& moved) {
-    return {static_cast<Real>(p.x.initial)-box.x,static_cast<Real>(p.y.initial)-box.y,
-            (static_cast<Real>(p.x.desired)-p.x.initial)-(static_cast<Real>(moved.x)-box.x),
-            (static_cast<Real>(p.y.desired)-p.y.initial)-(static_cast<Real>(moved.y)-box.y)};
+    // Coincident points and faces must produce the same relative track.
+    const Real x=static_cast<Real>(p.x.initial)-box.x;
+    const Real y=static_cast<Real>(p.y.initial)-box.y;
+    return {x,y,(static_cast<Real>(p.x.desired)-moved.x)-x,
+                (static_cast<Real>(p.y.desired)-moved.y)-y};
+}
+
+RelativePointMotion extent_motion(const PlacedNode& box, const PlacedNode& moved) {
+    // Follow the same double-precision faces used by the geometry audit.
+    return relative_motion({{box.x+box.width,moved.x+moved.width},
+                            {box.y+box.height,moved.y+moved.height}},box,moved);
 }
 
 struct SegmentNodeMotion {
     std::array<RelativePointMotion,2> endpoints;
-    Real width, height;
+    RelativePointMotion extent;
 
     bool penetrates(Real alpha) const {
         const auto& a=endpoints[0];const auto& b=endpoints[1];
         const Real ax=a.x+alpha*a.dx, ay=a.y+alpha*a.dy;
         const Real bx=b.x+alpha*b.dx, by=b.y+alpha*b.dy;
-        if(std::max(ax,bx)<=0.0L || std::min(ax,bx)>=width ||
+        const Real width=extent.x+alpha*extent.dx, height=extent.y+alpha*extent.dy;
+        if(width<=0.0L || height<=0.0L ||
+           std::max(ax,bx)<=0.0L || std::min(ax,bx)>=width ||
            std::max(ay,by)<=0.0L || std::min(ay,by)>=height)return false;
         const Real dx=bx-ax, dy=by-ay;
         if(dx==0.0L && dy==0.0L)return true;
@@ -273,10 +284,12 @@ struct SegmentNodeMotion {
 
     bool swept_axis_separation() const {
         const auto& a=endpoints[0];const auto& b=endpoints[1];
-        return std::max({a.x,b.x,a.x+a.dx,b.x+b.dx})<=0.0L ||
-               std::min({a.x,b.x,a.x+a.dx,b.x+b.dx})>=width ||
-               std::max({a.y,b.y,a.y+a.dy,b.y+b.dy})<=0.0L ||
-               std::min({a.y,b.y,a.y+a.dy,b.y+b.dy})>=height;
+        const Real ax=a.x+a.dx, bx=b.x+b.dx, ay=a.y+a.dy, by=b.y+b.dy;
+        const Real width=extent.x+extent.dx, height=extent.y+extent.dy;
+        return std::max({a.x,b.x,ax,bx})<=0.0L ||
+               std::min({a.x-extent.x,b.x-extent.x,ax-width,bx-width})>=0.0L ||
+               std::max({a.y,b.y,ay,by})<=0.0L ||
+               std::min({a.y-extent.y,b.y-extent.y,ay-height,by-height})>=0.0L;
     }
 };
 
@@ -304,26 +317,28 @@ TopologyGuardStatus segment_node_bound(const SegmentNodeMotion& motion, double& 
     if(motion.penetrates(0.0L))
         return fail(TopologyGuardError::InfeasibleBaseline,"baseline segment penetrates a node rectangle");
     const auto& a=motion.endpoints[0];const auto& b=motion.endpoints[1];
-    if(a.dx==0.0L && a.dy==0.0L && b.dx==0.0L && b.dy==0.0L)return {};
+    const auto& extent=motion.extent;
+    if(a.dx==0.0L && a.dy==0.0L && b.dx==0.0L && b.dy==0.0L &&
+       extent.dx==0.0L && extent.dy==0.0L)return {};
     auto use_evaluation=[&]() {
         if(evaluations==opt.max_evaluations)return false;
         ++evaluations;return true;
     };
     SegmentNodeEvents events;
     for(const auto& p:motion.endpoints) {
-        for(const Real x:{0.0L,motion.width}) {
+        for(const auto& face:{RelativePointMotion{},extent}) {
             if(!use_evaluation())return fail(TopologyGuardError::CapacityExceeded,segment_node_root_budget_message);
-            events.add(0.0L,p.dx,p.x-x);
-        }
-        for(const Real y:{0.0L,motion.height}) {
+            events.add(0.0L,p.dx-face.dx,p.x-face.x);
             if(!use_evaluation())return fail(TopologyGuardError::CapacityExceeded,segment_node_root_budget_message);
-            events.add(0.0L,p.dy,p.y-y);
+            events.add(0.0L,p.dy-face.dy,p.y-face.y);
         }
     }
     const Real rx=b.x-a.x, ry=b.y-a.y, drx=b.dx-a.dx, dry=b.dy-a.dy;
-    for(const Real x:{0.0L,motion.width})for(const Real y:{0.0L,motion.height}) {
+    for(const bool right:{false,true})for(const bool bottom:{false,true}) {
         if(!use_evaluation())return fail(TopologyGuardError::CapacityExceeded,segment_node_root_budget_message);
-        const auto polynomial=cross_polynomial({rx,ry,drx,dry},{x-a.x,y-a.y,-a.dx,-a.dy});
+        const auto polynomial=cross_polynomial({rx,ry,drx,dry},
+            {(right?extent.x:0.0L)-a.x,(bottom?extent.y:0.0L)-a.y,
+             (right?extent.dx:0.0L)-a.dx,(bottom?extent.dy:0.0L)-a.dy});
         events.add(polynomial[2],polynomial[1],polynomial[0]);
     }
     std::sort(events.values.begin(),events.values.begin()+events.count);
@@ -437,6 +452,13 @@ TopologyPointTrack make_point_track(Point original, Real dx, Real dy,
             make_track(original.y,dy,o,valid_motion)};
 }
 
+TopologyScalarTrack terminal_track(double initial, double lower, double extent, double desired_lower,
+                                   const TopologyGuardOptions& o, bool& valid_motion) {
+    if(initial==lower)return {initial,desired_lower};
+    if(initial==lower+extent)return {initial,desired_lower+extent};
+    return make_track(initial,static_cast<Real>(desired_lower)-lower,o,valid_motion);
+}
+
 // The path's k-th point follows exactly the same source/target arclength
 // interpolation strategy as the existing Topology interpolator.
 TopologyGuardStatus moving_route_points(const Edge& edge, const Route& route,
@@ -467,10 +489,18 @@ TopologyGuardStatus moving_route_points(const Edge& edge, const Route& route,
     bool ok=true;
     out.clear();out.reserve(route.points.size());
     for(std::size_t j=0;j<route.points.size();++j){
+        const auto& point=route.points[j];
+        if(j==0 || j+1==route.points.size()) {
+            const auto& node=j==0?s:t;
+            const auto& goal=j==0?ds:dt;
+            out.push_back({terminal_track(point.x,node.x,node.width,goal.x,opt,ok),
+                           terminal_track(point.y,node.y,node.height,goal.y,opt,ok)});
+            continue;
+        }
         const Real w=lengths[j]/total;
         const Real dx=(1.0L-w)*dxs+w*dxt;
         const Real dy=(1.0L-w)*dys+w*dyt;
-        out.push_back(make_point_track(route.points[j],dx,dy,opt,ok));
+        out.push_back(make_point_track(point,dx,dy,opt,ok));
     }
     if(!ok)return fail(TopologyGuardError::InvalidGeometry,"route motion exceeds coordinate limit");
     return {};
@@ -639,7 +669,7 @@ TopologyGuardStatus detail::limit_bend_node_motion(
                 return fail(TopologyGuardError::CapacityExceeded,"bend-node guard count budget exceeded");
             ++work.constraints;++work.evaluations;
             const SegmentNodeMotion motion{{relative_motion(bend[segment],box,box),
-                                             relative_motion(bend[segment+1],box,box)},box.width,box.height};
+                                             relative_motion(bend[segment+1],box,box)},extent_motion(box,box)};
             double safe=1.0;
             const auto st=segment_node_bound(motion,safe,work.evaluations,options);
             if(!st)return st;
@@ -814,7 +844,7 @@ TopologyGuardStatus limit_topology_movement(
                 const auto& box=baseline.nodes[node];const auto& moved=desired.nodes[node];
                 if(!use())return fail(TopologyGuardError::CapacityExceeded,"topology segment/node count budget exceeded");
                 const SegmentNodeMotion motion{{relative_motion(u,box,moved),relative_motion(v,box,moved)},
-                                                box.width,box.height};
+                                                extent_motion(box,moved)};
                 double segment_safe=1.0;
                 st=segment_node_bound(motion,segment_safe,candidate.evaluations,options);
                 if(!st)return st;
@@ -833,9 +863,6 @@ TopologyGuardStatus limit_topology_movement(
                 const Real mid=scan_y ? static_cast<Real>(box.x)+box.width/2.0L :
                                         static_cast<Real>(box.y)+box.height/2.0L;
                 const bool above=mid<line;
-                const Real boundary=scan_y ?
-                    (above ? static_cast<Real>(box.x)+box.width : static_cast<Real>(box.x)) :
-                    (above ? static_cast<Real>(box.y)+box.height : static_cast<Real>(box.y));
                 if(std::abs(mid-line)<1e-12L)
                     return fail(TopologyGuardError::InfeasibleBaseline,"node and segment scan baseline is ambiguous");
                 if(!use())return fail(TopologyGuardError::CapacityExceeded,"topology guard count budget exceeded");
@@ -845,9 +872,9 @@ TopologyGuardStatus limit_topology_movement(
                 guard.segment_index=segment;
                 guard.separation.u=scan_y?u.x:u.y;
                 guard.separation.v=scan_y?v.x:v.y;
-                const Real bd=boundary+(scan_y?static_cast<Real>(moved.x)-box.x:
-                                               static_cast<Real>(moved.y)-box.y);
-                guard.separation.w={static_cast<double>(boundary),static_cast<double>(bd)};
+                guard.separation.w=scan_y ?
+                    TopologyScalarTrack{above?box.x+box.width:box.x,above?moved.x+moved.width:moved.x} :
+                    TopologyScalarTrack{above?box.y+box.height:box.y,above?moved.y+moved.height:moved.y};
                 guard.separation.p=static_cast<double>(p);
                 guard.separation.gap=options.node_segment_clearance;
                 guard.separation.below=above;
