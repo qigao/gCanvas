@@ -42,7 +42,7 @@ def freetype_identity(status, triplet):
     """Read the producer's installed core package identity, not a version guess."""
     expected = next(p for p in manifest()["overrides"] if p["name"] == "freetype")
     cores = []
-    for paragraph in status.split("\n\n"):
+    for paragraph in status.replace("\r\n", "\n").split("\n\n"):
         fields = dict(
             line.split(": ", 1) for line in paragraph.splitlines()
             if line and not line[0].isspace() and ": " in line
