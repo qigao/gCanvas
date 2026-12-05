@@ -1406,7 +1406,7 @@ namespace GCANVAS_GL_PROFILE_NAMESPACE
         for (std::size_t i = 0; i < pinned.size(); ++i)
             if (layer_filter_programs_[i].asset)
                 pinned[i] = &*layer_filter_programs_[i].asset;
-        const auto admitted = detail::admit_layer_effect(stages, count, target, pinned);
+        const auto admitted = detail::admit_layer_effect(stages, count, target, pinned, source != nullptr);
         detail::LayerRegionPlan local{};
         int width = _width, height = _height;
         if (source)

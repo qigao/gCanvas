@@ -1,4 +1,5 @@
 #include <gcanvas/shader_assets.hpp>
+#include "layer_filter_contract.hpp"
 #include "shader_builtins.hpp"
 #include "shader_runtime.hpp"
 #include "shaders/generated/image_assets.inc"
@@ -382,6 +383,25 @@ void check_associated_filter_is_not_an_image_shader(std::string_view manifest_te
     const auto manifest = Json::parse(manifest_text);
     const auto asset = ShaderAsset::from_memory(manifest_text, payloads);
     CHECK_RUNTIME(asset.identity() == builtin.identity());
+    const auto abi = block_size == 16U ? LayerFilterAbi::Gaussian5 : LayerFilterAbi::Gaussian17;
+    auto altered_manifest = manifest;
+    std::string altered_glsl(payloads.glsl410);
+    altered_glsl += "\n// Alternate offline payload\n";
+    auto& artifact = altered_manifest.at("artifacts").at("fragment.glsl410");
+    artifact["bytes"] = altered_glsl.size();
+    artifact["sha256"] = picosha2::hash256_hex_string(altered_glsl);
+    const auto altered = ShaderAsset::from_memory(altered_manifest.dump(),
+        {payloads.spirv, altered_glsl, payloads.essl300});
+    CHECK_RUNTIME(altered.identity() != builtin.identity());
+    const LayerEffectStage qualified{abi, &asset};
+    const LayerEffectStage unqualified{abi, &altered};
+    CHECK_RUNTIME(detail::admit_layer_effect(
+        &qualified, 1U, model::Target::OpenGL410, {}, true).plan.pass_count == 2U);
+    CHECK_RUNTIME(detail::admit_layer_effect(
+        &unqualified, 1U, model::Target::OpenGL410, {}).plan.pass_count == 2U);
+    CHECK_RUNTIME(rejects<std::invalid_argument>([&] {
+        detail::admit_layer_effect(&unqualified, 1U, model::Target::OpenGL410, {}, true);
+    }));
     for (const auto target : {model::Target::Vulkan, model::Target::OpenGL410,
                               model::Target::OpenGLES300})
     {

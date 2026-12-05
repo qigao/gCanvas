@@ -265,8 +265,8 @@ void verify_effect_chain_frames(Context& canvas, Render render, Expect expect)
         if (limits.retained_depth != 1U || limits.retained_scratch != 1U)
             throw std::runtime_error("Effect chain did not reuse exactly one layer and scratch");
     };
-    // Depth one, two retained targets and 73 full-target work units:
-    // two variable stages fit exactly only with one final composite.
+    // Two variable stages at depth one fit exactly with one final composite.
+    // Vulkan also charges the four attachment clears.
     verify({narrow, wide}, {{2, .8}, {5, 2.0}}, true);
     verify({wide, narrow}, {{5, 2.0}, {2, .8}}, true);
     verify({fixed_stage, wide}, {{2, 1.0}, {5, 2.0}}, false);

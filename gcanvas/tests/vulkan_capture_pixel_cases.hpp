@@ -395,7 +395,8 @@ inline void verify_vulkan_gaussian_budgets(VulkanCaptureFixture& fixture)
         ResourceLimits limits;
         limits.max_layer_pixels = (kind == 0 ? 1U : 3U) *
             VulkanCaptureFixture::extent * VulkanCaptureFixture::extent;
-        limits.max_layer_work_pixels = (kind == 1 ? 2U : 4U) *
+        // Four units cover the composite and both filter writes, but only one clear.
+        limits.max_layer_work_pixels = (kind == 1 ? 4U : 5U) *
             VulkanCaptureFixture::extent * VulkanCaptureFixture::extent;
         fixture.create(TargetAlphaMode::PremultipliedSourceOver, limits);
         auto& canvas = *fixture.canvas;
@@ -512,7 +513,7 @@ inline void verify_vulkan_capture_pixels()
     {
         const auto& asset = shader::gaussian17_asset();
         ResourceLimits limits;
-        limits.max_layer_work_pixels = 74U * VulkanCaptureFixture::extent * VulkanCaptureFixture::extent;
+        limits.max_layer_work_pixels = 78U * VulkanCaptureFixture::extent * VulkanCaptureFixture::extent;
         fixture.create(TargetAlphaMode::PremultipliedSourceOver, limits);
         verify_variable_gaussian_frames(*fixture.canvas, asset, [&] {
             return fixture.render();
@@ -520,7 +521,7 @@ inline void verify_vulkan_capture_pixels()
         fixture.canvas.reset();
         limits.max_layer_depth = 1U;
         limits.max_layer_pixels = 2U * VulkanCaptureFixture::extent * VulkanCaptureFixture::extent;
-        limits.max_layer_work_pixels = 73U * VulkanCaptureFixture::extent * VulkanCaptureFixture::extent;
+        limits.max_layer_work_pixels = 77U * VulkanCaptureFixture::extent * VulkanCaptureFixture::extent;
         fixture.create(TargetAlphaMode::PremultipliedSourceOver, limits);
         verify_effect_chain_frames(*fixture.canvas, [&] {
             return fixture.render();

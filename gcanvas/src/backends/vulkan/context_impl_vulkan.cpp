@@ -1012,7 +1012,8 @@ namespace gcanvas
         for (std::size_t i = 0; i < pinned.size(); ++i)
             if (layer_filter_programs_[i].asset)
                 pinned[i] = &*layer_filter_programs_[i].asset;
-        const auto admitted = detail::admit_layer_effect(stages, count, shader::Target::Vulkan, pinned);
+        const auto admitted = detail::admit_layer_effect(
+            stages, count, shader::Target::Vulkan, pinned, source != nullptr);
         detail::LayerRegionPlan local{};
         if (source)
         {
@@ -1025,7 +1026,8 @@ namespace gcanvas
         layer_filter_weights_.push_back({admitted.weights, admitted.plan});
         try
         {
-            const auto work = admitted.cost.work_units + (source ? admitted.plan.pass_count : 0U);
+            // Every Vulkan replacement pass clears its destination attachment.
+            const auto work = admitted.cost.work_units + admitted.plan.pass_count;
             begin_layer_impl(opacity, true, work, index, source ? &local : nullptr);
         }
         catch (...)
