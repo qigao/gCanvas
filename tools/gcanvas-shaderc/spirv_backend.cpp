@@ -340,7 +340,8 @@ void validate_plan(const shader::Schema& schema, const shader::BindingPlan& plan
 
 CompiledTarget compile_target(const std::vector<std::uint32_t>& words,
                               const shader::Schema& schema, std::string_view image_id,
-                              std::string_view sampler_id, shader::Target target)
+                              std::string_view sampler_id, shader::Target target,
+                              std::string_view profile)
 {
     try
     {
@@ -351,6 +352,7 @@ CompiledTarget compile_target(const std::vector<std::uint32_t>& words,
         CompiledTarget output;
         auto& plan = output.plan;
         plan.target = target;
+        plan.profile = profile;
         plan.entry = kEntry;
         plan.texture.image_id = image_id;
         plan.texture.sampler_id = sampler_id;
@@ -526,15 +528,16 @@ std::string emit_renderer_glsl(const std::vector<std::uint32_t>& words, bool es)
 CompiledModule compile_spirv(const std::vector<std::uint32_t>& words,
                              const shader::Schema& schema,
                              std::string_view image_id,
-                             std::string_view sampler_id)
+                             std::string_view sampler_id, std::string_view profile)
 {
+    require(shader::supported_fragment_profile(profile), "unsupported fragment profile");
     const auto valid_schema = shader::validate_schema(schema);
     require(static_cast<bool>(valid_schema), "invalid shader schema: " + model_error(valid_schema));
     validate_spirv(words);
     CompiledModule result;
-    result.vulkan = compile_target(words, schema, image_id, sampler_id, shader::Target::Vulkan);
-    result.glsl410 = compile_target(words, schema, image_id, sampler_id, shader::Target::OpenGL410);
-    result.essl300 = compile_target(words, schema, image_id, sampler_id, shader::Target::OpenGLES300);
+    result.vulkan = compile_target(words, schema, image_id, sampler_id, shader::Target::Vulkan, profile);
+    result.glsl410 = compile_target(words, schema, image_id, sampler_id, shader::Target::OpenGL410, profile);
+    result.essl300 = compile_target(words, schema, image_id, sampler_id, shader::Target::OpenGLES300, profile);
     return result;
 }
 

@@ -31,7 +31,8 @@ struct CompiledModule
 CompiledModule compile_spirv(const std::vector<std::uint32_t>& words,
                              const shader::Schema& schema,
                              std::string_view image_id,
-                             std::string_view sampler_id);
+                             std::string_view sampler_id,
+                             std::string_view profile = shader::kPortableFragmentProfile);
 
 struct RendererVertex
 {

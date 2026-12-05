@@ -1,0 +1,43 @@
+{
+  "asset_abi": 1,
+  "name": "gcanvas.layer.gaussian5",
+  "profile": "portable-layer-filter-v1",
+  "entry": "fragmentMain",
+  "source": "gaussian5.slang",
+  "optimization": "O2",
+  "schema": {
+    "id": "gcanvas.layer.gaussian5.parameters.v1",
+    "cpp_name": "Gaussian5Params",
+    "fields": [
+      {
+        "name": "texel_step",
+        "id": "gcanvas.layer.gaussian5.texel_step",
+        "type": "float2",
+        "default": [
+          0,
+          0
+        ]
+      }
+    ]
+  },
+  "resources": {
+    "image": {
+      "name": "sourceImage",
+      "id": "gcanvas.layer.gaussian5.source"
+    },
+    "sampler": {
+      "name": "sourceSampler",
+      "id": "gcanvas.layer.gaussian5.sampler"
+    }
+  },
+  "contract": {
+    "uv": "normalized-image",
+    "input_color": "linear-components",
+    "input_alpha": "premultiplied",
+    "output_color": "linear-components",
+    "output_alpha": "premultiplied",
+    "coverage": "renderer-owned",
+    "sampling": "transparent-zero",
+    "destination_write": "replace"
+  }
+}

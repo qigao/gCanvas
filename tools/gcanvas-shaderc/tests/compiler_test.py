@@ -32,7 +32,7 @@ def save(path, value):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for option in ("compiler", "slangc", "toolchain-lock", "asset", "renderer-image-vertex",
-                   "builtin-assets", "gcanvas-root", "work"):
+                   "layer-filter", "builtin-assets", "gcanvas-root", "work"):
         parser.add_argument("--" + option, required=True, type=pathlib.Path)
     args = parser.parse_args()
     args.work.mkdir(parents=True, exist_ok=True)
@@ -242,6 +242,70 @@ float4 fragmentMain(float2 uv : TEXCOORD0) : SV_Target0
     invoke(renderer_source, renderer_output, "eight float4 slots", renderer=True)
     require((renderer_output / "manifest.json").read_bytes() == renderer_manifest_before,
             "rejected renderer ABI changed the published generation")
+    # Verify genuine offline filter output and fail-closed contract publication.
+    filter_output = args.builtin_assets / "gaussian5"
+    layer = load(filter_output / "manifest.json")
+    require(layer["profile"] == "portable-layer-filter-v1" and
+            layer["contract"] == {"uv": "normalized-image",
+                                  "input_color": "linear-components",
+                                  "output_color": "linear-components",
+                                  "input_alpha": "premultiplied",
+                                  "output_alpha": "premultiplied",
+                                  "coverage": "renderer-owned",
+                                  "sampling": "transparent-zero",
+                                  "destination_write": "replace"},
+            "associated filter contract drift")
+    require([target["target"] for target in layer["targets"]] ==
+            ["vulkan", "glsl410", "essl300"], "layer filter target list drift")
+    for target in layer["targets"]:
+        require(target["block"]["size"] == 16 and
+                len(target["block"]["fields"]) == 1 and
+                target["block"]["fields"][0]["offset"] == 0,
+                "associated filter parameter layout drift")
+    for name, artifact in layer["artifacts"].items():
+        payload = filter_output / artifact["path"]
+        require(payload.stat().st_size == artifact["bytes"] and
+                digest(payload) == artifact["sha256"], "layer filter artifact drift: " + name)
+    filter_root = args.work / "layer filter relocated"
+    filter_root.mkdir(exist_ok=True)
+    filter_asset = filter_root / args.layer_filter.name
+    shutil.copyfile(args.layer_filter, filter_asset)
+    shutil.copyfile(args.layer_filter.parent / "gaussian5.slang", filter_root / "gaussian5.slang")
+    relocated_output = args.work / "layer filter output"
+    require(invoke(filter_asset, relocated_output) == layer,
+            "associated filter differs across absolute source roots")
+    original_filter = load(filter_asset)
+    for key, value in (("input_alpha", "straight"), ("output_alpha", "straight"),
+                       ("destination_write", "source-over"), ("sampling", "clamp-edge")):
+        wrong = copy.deepcopy(original_filter)
+        wrong["contract"][key] = value
+        save(filter_asset, wrong)
+        invoke(filter_asset, relocated_output, "unsupported color/alpha/coverage contract")
+    wrong = copy.deepcopy(original_filter)
+    wrong["profile"] = "portable-fragment-v1"
+    save(filter_asset, wrong)
+    invoke(filter_asset, relocated_output, "unsupported color/alpha/coverage contract")
+    require(load(relocated_output / "manifest.json") == layer,
+            "rejected associated-filter contract changed its published generation")
+
+    # P4h.1: verify the new offline variable-weight asset without changing
+    # the existing embedded Gaussian5 or adding a runtime compiler.
+    variable_output = args.builtin_assets / "gaussian17"
+    variable = load(variable_output / "manifest.json")
+    require(variable["profile"] == layer["profile"] and variable["contract"] == layer["contract"],
+            "variable Gaussian changed associated filter contract")
+    require(variable["build_key"] != layer["build_key"], "variable Gaussian reused Gaussian5 identity")
+    require([target["target"] for target in variable["targets"]] ==
+            ["vulkan", "glsl410", "essl300"], "variable Gaussian target list drift")
+    for target in variable["targets"]:
+        require(target["block"]["size"] == 48 and
+                [field["offset"] for field in target["block"]["fields"]] == [0, 8, 16, 32],
+                "variable Gaussian parameter layout drift")
+    for name, artifact in variable["artifacts"].items():
+        payload = variable_output / artifact["path"]
+        require(payload.stat().st_size == artifact["bytes"] and
+                digest(payload) == artifact["sha256"], "variable Gaussian artifact drift: " + name)
+
     subprocess.run([os.sys.executable, str(pathlib.Path(__file__).resolve().parents[1] / "embed_builtin_assets.py"),
                     "--asset-root", str(args.builtin_assets), "--gcanvas-root", str(args.gcanvas_root), "--check"],
                    check=True, timeout=30)

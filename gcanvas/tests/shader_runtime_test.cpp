@@ -2,6 +2,8 @@
 #include "shader_builtins.hpp"
 #include "shader_runtime.hpp"
 #include "shaders/generated/image_assets.inc"
+#include "shaders/generated/gaussian5_assets.inc"
+#include "shaders/generated/gaussian17_assets.inc"
 
 #include <nlohmann/json.hpp>
 #include <picosha2.h>
@@ -372,6 +374,42 @@ void check_resource_publication_and_limits()
     CHECK_RUNTIME(rejects<std::invalid_argument>([&] { CpuContext owner(model::Target::Vulkan, overflow); }));
 }
 
+void check_associated_filter_is_not_an_image_shader(std::string_view manifest_text,
+                                                    const ShaderPayloads& payloads,
+                                                    const ShaderAsset& builtin,
+                                                    std::size_t block_size)
+{
+    const auto manifest = Json::parse(manifest_text);
+    const auto asset = ShaderAsset::from_memory(manifest_text, payloads);
+    CHECK_RUNTIME(asset.identity() == builtin.identity());
+    for (const auto target : {model::Target::Vulkan, model::Target::OpenGL410,
+                              model::Target::OpenGLES300})
+    {
+        CHECK_RUNTIME(asset.plan(target).profile == model::kPortableLayerFilterProfile);
+        CHECK_RUNTIME(asset.plan(target).block.size == block_size);
+        CHECK_RUNTIME(asset.payload(target) == builtin.payload(target));
+        CHECK_RUNTIME(asset.layout_fingerprint(target) == builtin.layout_fingerprint(target));
+        CpuContext context(target);
+        bool realized = false;
+        CHECK_RUNTIME(rejects<std::invalid_argument>([&] {
+            context.resources.create_shader(asset, [&](const Shader&) { realized = true; });
+        }));
+        CHECK_RUNTIME(!realized);
+        CHECK_RUNTIME(context.shader_runtime_stats().shaders == 0);
+    }
+    for (const auto& entry : {std::pair<const char*, const char*>{"input_alpha", "straight"},
+                             {"output_alpha", "straight"},
+                             {"destination_write", "source-over"},
+                             {"sampling", "clamp-edge"}})
+    {
+        auto wrong = manifest;
+        wrong["contract"][entry.first] = entry.second;
+        CHECK_RUNTIME(rejects<std::invalid_argument>([&] {
+            ShaderAsset::from_memory(wrong.dump(), payloads);
+        }));
+    }
+}
+
 } // namespace
 
 void check_shader_runtime()
@@ -379,4 +417,12 @@ void check_shader_runtime()
     check_asset_input_lifetime_and_validation();
     check_material_snapshots();
     check_resource_publication_and_limits();
+    CHECK_RUNTIME(model::gaussian5_asset().identity() != model::gaussian17_asset().identity());
+    using namespace model::embedded;
+    check_associated_filter_is_not_an_image_shader(bytes(gaussian5_manifest),
+        {bytes(gaussian5_spirv), bytes(gaussian5_glsl410), bytes(gaussian5_essl300)},
+        model::gaussian5_asset(), 16U);
+    check_associated_filter_is_not_an_image_shader(bytes(gaussian17_manifest),
+        {bytes(gaussian17_spirv), bytes(gaussian17_glsl410), bytes(gaussian17_essl300)},
+        model::gaussian17_asset(), 48U);
 }

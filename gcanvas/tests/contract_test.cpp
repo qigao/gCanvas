@@ -1,6 +1,8 @@
 #include "gcanvas/context.hpp"
 #include "gcanvas/path.hpp"
 #include "gcanvas/window.hpp"
+#include "../src/layer_region_plan.hpp"
+#include <vector>
 
 #include <cmath>
 #include <type_traits>
@@ -52,8 +54,260 @@ static_assert(std::is_same_v<
                   std::declval<const std::string&>(), std::declval<gcanvas::Font&>(), 16)),
               gcanvas::vec2>);
 
+namespace {
+
+bool verify_layer_effect_plan()
+{
+    using namespace gcanvas::detail;
+    LayerEffectPlan plan{};
+    LayerEffectCost cost{};
+    if (!validate_layer_effect_plan(plan, cost) || cost.work_units != 1U ||
+        cost.scratch_targets != 0U || cost.halo_x != 0U || cost.halo_y != 0U)
+        return false;
+    if (!append_layer_filter(plan, LayerFilterAbi::Gaussian5) ||
+        !validate_layer_effect_plan(plan, cost) || cost.work_units != 3U ||
+        cost.scratch_targets != 1U || cost.halo_x != 2U || cost.halo_y != 2U)
+        return false;
+    if (!append_layer_filter(plan, LayerFilterAbi::Gaussian17) ||
+        !validate_layer_effect_plan(plan, cost) || cost.work_units != 39U ||
+        cost.scratch_targets != 1U || cost.halo_x != 10U || cost.halo_y != 10U)
+        return false;
+    LayerEffectPlan variable{};
+    if (!append_layer_filter(variable, LayerFilterAbi::Gaussian17) ||
+        !validate_layer_effect_plan(variable, cost) || cost.work_units != 37U ||
+        cost.halo_x != 8U || cost.halo_y != 8U)
+        return false;
+
+    // Fail without publishing new costs for uninitialized input, attachment
+    // feedback, odd terminal state, wrong ABI/axis/slot, or excessive count.
+    const LayerEffectCost sentinel{123U, 456U, 789U, 321U};
+    const auto reject = [&](const LayerEffectPlan& invalid) {
+        auto unchanged = sentinel;
+        return !validate_layer_effect_plan(invalid, unchanged) &&
+            unchanged.work_units == sentinel.work_units &&
+            unchanged.scratch_targets == sentinel.scratch_targets &&
+            unchanged.halo_x == sentinel.halo_x && unchanged.halo_y == sentinel.halo_y;
+    };
+    auto invalid = plan;
+    invalid.passes[0].input = LayerAttachment::Scratch;
+    if (!reject(invalid)) return false;
+    invalid = plan;
+    invalid.passes[0].output = LayerAttachment::Layer;
+    if (!reject(invalid)) return false;
+    invalid = plan;
+    invalid.pass_count = 3U;
+    if (!reject(invalid)) return false;
+    invalid = plan;
+    invalid.passes[1].axis = LayerAxis::Horizontal;
+    if (!reject(invalid)) return false;
+    invalid = plan;
+    invalid.passes[1].abi = LayerFilterAbi::Gaussian17;
+    if (!reject(invalid)) return false;
+    invalid = plan;
+    invalid.passes[2].parameter_slot = 0U;
+    if (!reject(invalid)) return false;
+    invalid = plan;
+    invalid.passes[2].abi = static_cast<LayerFilterAbi>(255U);
+    if (!reject(invalid)) return false;
+    invalid = plan;
+    invalid.pass_count = kMaxLayerFragmentPasses + 2U;
+    if (!reject(invalid)) return false;
+
+    if (!append_layer_filter(plan, LayerFilterAbi::Gaussian5) ||
+        !append_layer_filter(plan, LayerFilterAbi::Gaussian17) ||
+        !validate_layer_effect_plan(plan, cost) ||
+        plan.pass_count != kMaxLayerFragmentPasses || cost.work_units != 77U ||
+        cost.halo_x != 20U || cost.halo_y != 20U ||
+        append_layer_filter(plan, LayerFilterAbi::Gaussian17) ||
+        plan.pass_count != kMaxLayerFragmentPasses ||
+        !validate_layer_effect_plan(plan, cost) || cost.work_units != 77U)
+        return false;
+    return !append_layer_filter(variable, static_cast<LayerFilterAbi>(255U)) &&
+           variable.pass_count == 2U;
+}
+
+// Independent discrete UNORM8 convolution, with zero-initialized output
+// per pass. Compare a local-origin allocation against a whole surface.
+// This deliberately exercises full shader support (not the user radius).
+using RegionPixel = std::array<int, 4>;
+
+std::vector<RegionPixel> render_region_reference(
+    const gcanvas::detail::LayerEffectPlan& effect,
+    const gcanvas::detail::LayerRegionPlan& region)
+{
+    using namespace gcanvas::detail;
+    const auto tile = region.allocation;
+    const int width = tile.x1 - tile.x0, height = tile.y1 - tile.y0;
+    const auto index = [&](int x, int y) {
+        return static_cast<std::size_t>((y - tile.y0) * width + x - tile.x0);
+    };
+    const auto within = [](LayerPixelRect r, int x, int y) {
+        return x >= r.x0 && x < r.x1 && y >= r.y0 && y < r.y1;
+    };
+    std::vector<RegionPixel> pixels(static_cast<std::size_t>(width * height));
+    for (int y = region.capture.y0; y < region.capture.y1; ++y)
+        for (int x = region.capture.x0; x < region.capture.x1; ++x)
+        {
+            const int alpha = (x * 17 + y * 29) % 256;
+            pixels[index(x,y)] = {alpha, alpha / 2, (x + y) % (alpha + 1), alpha};
+        }
+    for (std::size_t i = 0; i < effect.pass_count; ++i)
+    {
+        const auto& pass = effect.passes[i];
+        const auto& area = region.passes[i];
+        const bool horizontal = pass.axis == LayerAxis::Horizontal;
+        const int radius = pass.abi == LayerFilterAbi::Gaussian5 ? 2 : 8;
+        const double sigma = pass.abi == LayerFilterAbi::Gaussian5 ? 1.0 : 3.0;
+        const auto weight = [sigma](int k) {
+            const double q = static_cast<double>(k) / sigma;
+            return std::exp(-0.5 * q * q);
+        };
+        double total = 0.0;
+        for (int k = -radius; k <= radius; ++k) total += weight(k);
+        std::vector<RegionPixel> next(pixels.size());
+        for (int y = area.output.y0; y < area.output.y1; ++y)
+            for (int x = area.output.x0; x < area.output.x1; ++x)
+            {
+                std::array<double, 4> sums{};
+                for (int k = -radius; k <= radius; ++k)
+                {
+                    const int sx = x + (horizontal ? k : 0);
+                    const int sy = y + (horizontal ? 0 : k);
+                    if (!within(tile,sx,sy)) continue;
+                    const auto& p = pixels[index(sx,sy)];
+                    for (std::size_t ch = 0; ch < p.size(); ++ch)
+                        sums[ch] += weight(k) * p[ch] / total;
+                }
+                for (std::size_t ch = 0; ch < sums.size(); ++ch)
+                    next[index(x,y)][ch] = static_cast<int>(std::lround(sums[ch]));
+            }
+        pixels.swap(next);
+    }
+    return pixels;
+}
+
+bool verify_layer_regions()
+{
+    using namespace gcanvas::detail;
+    using gcanvas::LayerFilterAbi;
+    LayerEffectPlan mixed{};
+    if (!append_layer_filter(mixed, LayerFilterAbi::Gaussian5) ||
+        !append_layer_filter(mixed, LayerFilterAbi::Gaussian17))
+        return false;
+    LayerRegionPlan r{};
+    constexpr LayerPixelRect whole{0,0,100,80};
+    if (!plan_layer_regions(mixed,100,80,whole,whole,r) ||
+        !(r.allocation == whole) || !(r.capture == whole) ||
+        r.target_pixels != 8000U || r.scope_pixels != 16000U ||
+        r.work_pixels != 344000U || r.scratch_targets != 1U)
+        return false;
+    // Full isolated contribution, then crop requested output independently.
+    if (!plan_layer_regions(mixed,100,80,{30,25,50,45},whole,r) ||
+        !(r.output == LayerPixelRect{20,15,60,55}) ||
+        !(r.capture == LayerPixelRect{30,25,50,45}) ||
+        !(r.allocation == r.output) || r.target_pixels != 1600U ||
+        r.work_pixels != 68800U || r.scope_pixels != 3200U)
+        return false;
+    if (!plan_layer_regions(mixed,100,80,whole,{45,35,46,36},r) ||
+        !(r.capture == LayerPixelRect{35,25,56,46}) ||
+        !(r.allocation == r.capture) ||
+        !(r.passes[0].output == LayerPixelRect{37,25,54,46}) ||
+        !(r.passes[3].sample == LayerPixelRect{45,27,46,44}) ||
+        !(r.passes[3].output == LayerPixelRect{45,35,46,36}))
+        return false;
+    // A final parent clip may select only the halo of a source outside it.
+    if (!plan_layer_regions(mixed,100,80,{30,25,50,45},{51,30,54,35},r) ||
+        r.capture.empty() || r.output.empty() ||
+        !(r.output == LayerPixelRect{51,30,54,35}))
+        return false;
+    if (!plan_layer_regions(mixed,100,80,{-10,-5,3,4},whole,r) ||
+        !(r.source_support == LayerPixelRect{0,0,3,4}) ||
+        !(r.output == LayerPixelRect{0,0,13,14}))
+        return false;
+    if (!plan_layer_regions(mixed,100,80,{10,10,11,11},{90,70,91,71},r) ||
+        !r.output.empty() || !r.allocation.empty() || r.scope_pixels != 0U ||
+        r.work_pixels != 0U || r.scratch_targets != 0U)
+        return false;
+    r.work_pixels = 123U;
+    if (plan_layer_regions(mixed,100,80,{5,5,4,7},whole,r) || r.work_pixels != 123U ||
+        plan_layer_regions(mixed,0,80,whole,whole,r) || r.work_pixels != 123U)
+        return false;
+    const auto max = (std::numeric_limits<int>::max)();
+    const LayerPixelRect enormous{0,0,max,max};
+    if (plan_layer_regions(mixed,max,max,enormous,enormous,r) || r.work_pixels != 123U)
+        return false;
+    if (!plan_layer_regions(mixed,max,max,{max-2,max-2,max,max},
+                            {max-1,max-1,max,max},r) ||
+        r.allocation.x1 != max || r.allocation.y1 != max)
+        return false;
+
+    if (check_full_layer_budget(100,80,1,true,2,0,39,32000,312000) != LayerFrameBudget::Ok ||
+        check_full_layer_budget(100,80,1,true,2,0,39,31999,312000) != LayerFrameBudget::Retained ||
+        check_full_layer_budget(100,80,1,true,2,0,39,32000,311999) != LayerFrameBudget::Work ||
+        check_full_layer_budget(100,80,1,false,1,0,1,7999,8000) != LayerFrameBudget::Target ||
+        check_full_layer_budget(100,80,1,true,1,1,39,16000,312000) != LayerFrameBudget::Work ||
+        check_full_layer_budget(100,80,1,true,0,0,39,32000,312000) != LayerFrameBudget::Retained)
+        return false;
+
+    // All 31 stage sequences: reconstruct full-frame associated RGBA from
+    // independently allocated requested tiles, including the physical
+    // surface boundaries and a partial source bound. No tile seam allowed.
+    constexpr int w = 19, h = 17;
+    constexpr LayerPixelRect surface{0,0,w,h};
+    constexpr LayerPixelRect sources[] = {{0,0,w,h},{-3,3,8,15},{8,5,16,12},{17,16,22,20}};
+    for (std::size_t count = 0; count <= gcanvas::kMaxLayerEffectStages; ++count)
+        for (std::size_t mask = 0; mask < (std::size_t{1} << count); ++mask)
+        {
+            LayerEffectPlan effect{};
+            for (std::size_t i = 0; i < count; ++i)
+                if (!append_layer_filter(effect, (mask & (std::size_t{1} << i)) != 0U
+                        ? LayerFilterAbi::Gaussian17 : LayerFilterAbi::Gaussian5))
+                    return false;
+            for (const auto source : sources)
+            {
+                // Render the independent baseline on the WHOLE physical
+                // surface, not a forward-support-optimized planner output.
+                LayerRegionPlan full{};
+                full.surface = full.allocation = full.output = surface;
+                full.capture = intersect_layer_rect(source,surface);
+                full.pass_count = effect.pass_count;
+                for (std::size_t i = 0; i < effect.pass_count; ++i)
+                    full.passes[i] = {surface,surface,surface};
+                const auto expected = render_region_reference(effect, full);
+                for (int y0 = 0; y0 < h; y0 += 5)
+                    for (int x0 = 0; x0 < w; x0 += 6)
+                    {
+                        const LayerPixelRect request{x0,y0,min_edge(x0+6,w),min_edge(y0+5,h)};
+                        LayerRegionPlan local{};
+                        if (!plan_layer_regions(effect,w,h,source,request,local))
+                            return false;
+                        const auto actual = render_region_reference(effect,local);
+                        const int lw = local.allocation.x1 - local.allocation.x0;
+                        for (int y = request.y0; y < request.y1; ++y)
+                            for (int x = request.x0; x < request.x1; ++x)
+                            {
+                                RegionPixel p{};
+                                if (x >= local.output.x0 && x < local.output.x1 &&
+                                    y >= local.output.y0 && y < local.output.y1)
+                                    p = actual[static_cast<std::size_t>(
+                                        (y-local.allocation.y0)*lw+x-local.allocation.x0)];
+                                if (p != expected[static_cast<std::size_t>(y*w+x)])
+                                    return false;
+                            }
+                    }
+            }
+        }
+    return true;
+}
+
+} // namespace
+
 int main()
 {
+    if (!verify_layer_effect_plan())
+        return 8;
+    if (!verify_layer_regions())
+        return 9;
     gcanvas::WindowConfig config{};
     gcanvas::ResourceLimits limits{};
     if (config.backend != gcanvas::Backend::OpenGL)

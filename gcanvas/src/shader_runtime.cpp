@@ -82,13 +82,29 @@ void validate_contract(const Json& manifest)
     require(manifest.contains("contract") && manifest.contains("interface") &&
             manifest.contains("requirements"), "shader manifest has no complete renderer contract");
     const auto& contract = manifest.at("contract");
-    exact_keys(contract, {"uv", "input_color", "input_alpha", "output_color", "output_alpha", "coverage"},
-                "unsupported shader fragment contract fields");
+    const bool layer = manifest.at("profile") == shader::kPortableLayerFilterProfile;
+    if (layer)
+    {
+        exact_keys(contract, {"uv", "input_color", "input_alpha", "output_color", "output_alpha",
+                              "coverage", "sampling", "destination_write"},
+                    "unsupported isolated layer filter contract fields");
+        require_string(contract, "input_color", "linear-components", "layer filter requires linear input");
+        require_string(contract, "output_color", "linear-components", "layer filter requires linear output");
+        require_string(contract, "input_alpha", "premultiplied", "layer filter requires associated input");
+        require_string(contract, "output_alpha", "premultiplied", "layer filter requires associated output");
+        require_string(contract, "sampling", "transparent-zero", "layer filter requires transparent extension");
+        require_string(contract, "destination_write", "replace", "layer filter requires replacement writes");
+    }
+    else
+    {
+        exact_keys(contract, {"uv", "input_color", "input_alpha", "output_color", "output_alpha", "coverage"},
+                    "unsupported shader fragment contract fields");
+        require_string(contract, "input_color", "sampled-components", "unsupported shader input color contract");
+        require_string(contract, "output_color", "sampled-components", "unsupported shader output color contract");
+        require_string(contract, "input_alpha", "straight", "shader input alpha must be straight");
+        require_string(contract, "output_alpha", "straight", "shader output alpha must be straight");
+    }
     require_string(contract, "uv", "normalized-image", "shader requires normalized source-image UV");
-    require_string(contract, "input_color", "sampled-components", "unsupported shader input color contract");
-    require_string(contract, "output_color", "sampled-components", "unsupported shader output color contract");
-    require_string(contract, "input_alpha", "straight", "shader input alpha must be straight");
-    require_string(contract, "output_alpha", "straight", "shader output alpha must be straight");
     require_string(contract, "coverage", "renderer-owned", "shader coverage must remain renderer-owned");
     const auto& interface = manifest.at("interface");
     exact_keys(interface, {"uv_location", "color_location", "gl_uv", "gl_color"},
@@ -360,6 +376,8 @@ Shader& RuntimeResources::create_shader(const ShaderAsset& asset,
                                        const std::function<void(const Shader&)>& realize)
 {
     require_owner_thread();
+    require(asset.plan(target_).profile == kPortableFragmentProfile,
+            "isolated layer filter cannot be an ordinary Image shader");
     require(bool(realize), "shader creation requires a backend realization callback");
     if (realizing_) throw std::logic_error("shader realization cannot reenter its resource registry");
     if (shaders_.size() >= max_shaders_) throw std::length_error("gCanvas shader resource limit reached");

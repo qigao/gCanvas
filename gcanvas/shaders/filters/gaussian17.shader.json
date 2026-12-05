@@ -1,0 +1,71 @@
+{
+  "asset_abi": 1,
+  "name": "gcanvas.layer.gaussian17",
+  "profile": "portable-layer-filter-v1",
+  "entry": "fragmentMain",
+  "source": "gaussian17.slang",
+  "optimization": "O2",
+  "schema": {
+    "id": "gcanvas.layer.gaussian17.parameters.v1",
+    "cpp_name": "Gaussian17Params",
+    "fields": [
+      {
+        "name": "texel_step",
+        "id": "gcanvas.layer.gaussian17.texel_step",
+        "type": "float2",
+        "default": [
+          0,
+          0
+        ]
+      },
+      {
+        "name": "center_weight",
+        "id": "gcanvas.layer.gaussian17.center_weight",
+        "type": "float",
+        "default": [1]
+      },
+      {
+        "name": "weights_1_4",
+        "id": "gcanvas.layer.gaussian17.weights_1_4",
+        "type": "float4",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "name": "weights_5_8",
+        "id": "gcanvas.layer.gaussian17.weights_5_8",
+        "type": "float4",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ]
+      }
+    ]
+  },
+  "resources": {
+    "image": {
+      "name": "sourceImage",
+      "id": "gcanvas.layer.gaussian17.source"
+    },
+    "sampler": {
+      "name": "sourceSampler",
+      "id": "gcanvas.layer.gaussian17.sampler"
+    }
+  },
+  "contract": {
+    "uv": "normalized-image",
+    "input_color": "linear-components",
+    "input_alpha": "premultiplied",
+    "output_color": "linear-components",
+    "output_alpha": "premultiplied",
+    "coverage": "renderer-owned",
+    "sampling": "transparent-zero",
+    "destination_write": "replace"
+  }
+}

@@ -195,8 +195,9 @@ Asset load_asset(const Options& options)
     Asset asset;
     asset.input = parse_json(read_file(options.asset, model::kMaxManifestBytes), "asset");
     exact_keys(asset.input, {"asset_abi", "name", "profile", "entry", "source", "optimization", "schema", "resources", "contract"}, "asset");
+    const auto profile = asset.input.at("profile").get<std::string>();
     require(asset.input.at("asset_abi") == model::kAssetAbi &&
-                asset.input.at("profile") == model::kPortableFragmentProfile,
+                model::supported_fragment_profile(profile),
             "unsupported asset ABI/profile");
     require(valid_id(asset.input.at("name").get<std::string>()), "invalid asset name");
     require(asset.input.at("entry") == "fragmentMain", "portable-fragment-v1 requires fragmentMain");
@@ -215,9 +216,18 @@ Asset load_asset(const Options& options)
     }
     require(resources.at("image").at("name") == "sourceImage" &&
                 resources.at("sampler").at("name") == "sourceSampler", "profile resource names are fixed");
-    const Json expected_contract = {{"uv", "normalized-image"}, {"input_color", "sampled-components"},
-                                   {"input_alpha", "straight"}, {"output_color", "sampled-components"},
-                                   {"output_alpha", "straight"}, {"coverage", "renderer-owned"}};
+    const bool layer = profile == model::kPortableLayerFilterProfile;
+    Json expected_contract = {{"uv", "normalized-image"},
+                              {"input_color", layer ? "linear-components" : "sampled-components"},
+                              {"input_alpha", layer ? "premultiplied" : "straight"},
+                              {"output_color", layer ? "linear-components" : "sampled-components"},
+                              {"output_alpha", layer ? "premultiplied" : "straight"},
+                              {"coverage", "renderer-owned"}};
+    if (layer)
+    {
+        expected_contract["sampling"] = "transparent-zero";
+        expected_contract["destination_write"] = "replace";
+    }
     require(asset.input.at("contract") == expected_contract, "unsupported color/alpha/coverage contract");
     asset.source = fs::canonical(options.asset.parent_path() / relative_path(asset.input.at("source").get<std::string>()));
     require(inside(asset.source, options.asset.parent_path()) && !inside(asset.source, options.output) &&
@@ -594,7 +604,8 @@ void build(const Options& options)
     const auto spirv = read_file(stage / "fragment.spv");
     const auto compiled = gcanvas::shaderc::compile_spirv(spirv_words(spirv), asset.schema,
         asset.input.at("resources").at("image").at("id").get<std::string>(),
-        asset.input.at("resources").at("sampler").at("id").get<std::string>());
+        asset.input.at("resources").at("sampler").at("id").get<std::string>(),
+        asset.input.at("profile").get<std::string>());
     const auto reflection = parse_json(read_file(stage / "slang-reflection.json"), "Slang reflection");
     validate_slang_reflection(reflection, asset, compiled.vulkan.plan);
     const auto native_header = gcanvas::shaderc::emit_native_header(asset.schema);
@@ -610,7 +621,7 @@ void build(const Options& options)
         {"slang-reflection.json", reflection.dump(2) + "\n"}, {"parameters.hpp", native_header}, {kGeneratedModule, module}};
     std::uint64_t semantic = 0;
     check(model::schema_fingerprint(asset.schema, semantic), "semantic fingerprint");
-    Json manifest = {{"asset_abi", model::kAssetAbi}, {"profile", model::kPortableFragmentProfile},
+    Json manifest = {{"asset_abi", model::kAssetAbi}, {"profile", asset.input.at("profile")},
         {"name", asset.input.at("name")}, {"schema", asset.input.at("schema")}, {"contract", asset.input.at("contract")},
         {"semantic_fingerprint", fingerprint(semantic)}, {"build_key", build_key}, {"provenance", provenance},
         {"requirements", {{"vulkan", "1.1"}, {"spirv", "1.3"}, {"opengl", "4.1"}, {"opengles", "3.0"}}},

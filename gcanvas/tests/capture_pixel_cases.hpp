@@ -5,8 +5,14 @@
 #include "gcanvas/context.hpp"
 #include <array>
 #include <cmath>
+#include <iostream>
+#include <memory>
 #include <stdexcept>
 #include <string>
+#if defined(GCANVAS_ENABLE_SHADER_RUNTIME)
+#include <gcanvas/shader_assets.hpp>
+#include "variable_gaussian_cases.hpp"
+#endif
 
 namespace gcanvas::test
 {
@@ -81,6 +87,175 @@ inline void expect_capture_pixel(const std::vector<std::uint8_t>& pixels, int x,
                                      ": " + std::to_string(pixels[offset + channel]) + " != " +
                                      std::to_string(expected[channel]));
 }
+
+#if defined(GCANVAS_ENABLE_SHADER_RUNTIME)
+inline void verify_gaussian_layer_pixels(Context& canvas)
+{
+    const auto& asset = shader::gaussian5_asset();
+    bool wrong_profile = false;
+    try { canvas.begin_gaussian_layer(1.0f, shader::color_matrix_asset()); }
+    catch (const std::invalid_argument&) { wrong_profile = true; }
+    if (!wrong_profile) throw std::runtime_error("ordinary image shader accepted as Gaussian layer");
+
+    // The independent oracle explicitly quantizes each RGBA8 pass and
+    // computes weights from sigma=1, rather than reusing shader constants.
+    using Pixel = std::array<int, 4>;
+    using Frame = std::array<Pixel, capture_extent * capture_extent>;
+    Frame source{}, horizontal{}, vertical{};
+    std::array<double, 5> weights{};
+    double total = 0;
+    for (int k = -2; k <= 2; ++k)
+        total += weights[k + 2] = std::exp(-0.5 * k * k);
+    for (auto& weight : weights) weight /= total;
+    for (int y = 0; y < capture_extent; ++y)
+        for (int x = 0; x < capture_extent; ++x)
+        {
+            const bool red = x < 18 && y >= 4 && y < 20;
+            const bool blue = x >= 10 && x < 26 && y >= 4 && y < 20;
+            source[y * capture_extent + x] = blue
+                ? (red ? Pixel{64, 0, 128, 192} : Pixel{0, 0, 128, 128})
+                : (red ? Pixel{128, 0, 0, 128} : Pixel{});
+        }
+    const auto filter = [&](const Frame& input, Frame& output, bool x_axis) {
+        for (int y = 0; y < capture_extent; ++y)
+            for (int x = 0; x < capture_extent; ++x)
+                for (int c = 0; c < 4; ++c)
+                {
+                    double value = 0.0;
+                    for (int k = -2; k <= 2; ++k)
+                    {
+                        const int sx = x + (x_axis ? k : 0), sy = y + (x_axis ? 0 : k);
+                        if (sx >= 0 && sx < capture_extent && sy >= 0 && sy < capture_extent)
+                            value += weights[k + 2] * input[sy * capture_extent + sx][c];
+                    }
+                    output[y * capture_extent + x][c] = static_cast<int>(std::lround(value));
+                }
+    };
+    filter(source, horizontal, true);
+    filter(horizontal, vertical, false);
+
+    canvas.set_clear_color(color(0, 0, 0, 0));
+    canvas.set_rect_mask(0, 0, 25, 24);
+    canvas.begin_gaussian_layer(0.5f, asset);
+    canvas.set_fill_color(color(255, 0, 0, 128));
+    canvas.fill_rect(0, 4, 18, 16);
+    canvas.set_fill_color(color(0, 0, 255, 128));
+    canvas.fill_rect(10, 4, 16, 16);
+    canvas.end_layer();
+    canvas.set_fill_color(color(0, 255, 0, 255));
+    canvas.fill_rect(10, 10, 2, 2);
+    canvas.remove_rect_mask();
+    canvas.draw_frame();
+    auto pixels = canvas.read_pixels();
+    canvas.present_frame();
+    for (int y = 0; y < capture_extent; ++y)
+        for (int x = 0; x < capture_extent; ++x)
+        {
+            Pixel expected{};
+            if (x < 25 && y < 24)
+                for (int c = 0; c < 4; ++c)
+                    expected[c] = static_cast<int>(std::lround(vertical[y * capture_extent + x][c] * 0.5));
+            if (x >= 10 && x < 12 && y >= 10 && y < 12)
+                expected = {0, 255, 0, 255};
+            expect_capture_pixel(pixels, x, y, expected);
+        }
+
+    // Reuse within a nested ordinary group, then an empty filtered sibling:
+    // old color cannot leak through a scratch texture or a stale clip.
+    canvas.begin_layer(0.5f);
+    canvas.begin_gaussian_layer(1.0f, asset);
+    canvas.set_fill_color(color(255, 255, 255, 255));
+    canvas.fill_rect(4, 4, 12, 12);
+    canvas.end_layer();
+    canvas.end_layer();
+    canvas.begin_gaussian_layer(1.0f, asset);
+    canvas.end_layer();
+    canvas.draw_frame();
+    pixels = canvas.read_pixels();
+    canvas.present_frame();
+    expect_capture_pixel(pixels, 10, 10, {128, 128, 128, 128});
+    expect_capture_pixel(pixels, 25, 25, {0, 0, 0, 0});
+}
+
+template<class Factory>
+void verify_variable_gaussian_pixels(Factory create)
+{
+    const auto& asset = shader::gaussian17_asset();
+    CaptureExtent extent;
+    ResourceLimits limits;
+    limits.max_layer_work_pixels = 74U * capture_extent * capture_extent;
+    auto canvas = create(TargetAlphaMode::PremultipliedSourceOver, extent, limits);
+    const auto render = [&] {
+        canvas->draw_frame();
+        auto pixels = canvas->read_pixels();
+        canvas->present_frame();
+        return pixels;
+    };
+    const auto expect = [](const auto& pixels, int x, int y, std::array<int, 4> expected) {
+        expect_capture_pixel(pixels, x, y, expected);
+    };
+    verify_variable_gaussian_frames(*canvas, asset, render, expect);
+    canvas.reset();
+    limits.max_layer_depth = 1U;
+    limits.max_layer_pixels = 2U * capture_extent * capture_extent;
+    limits.max_layer_work_pixels = 73U * capture_extent * capture_extent;
+    canvas = create(TargetAlphaMode::PremultipliedSourceOver, extent, limits);
+    verify_effect_chain_frames(*canvas, render, expect);
+}
+
+template<class Factory>
+void verify_local_effect_pixels(Factory create)
+{
+    CaptureExtent extent;
+    std::unique_ptr<Context> canvas;
+    verify_local_effect_frames(
+        [&](ResourceLimits limits) -> Context& {
+            canvas = create(TargetAlphaMode::PremultipliedSourceOver, extent, limits);
+            return *canvas;
+        },
+        [&] { canvas.reset(); },
+        [](Context& context) {
+            context.draw_frame();
+            auto pixels = context.read_pixels();
+            context.present_frame();
+            GLint viewport[4]{};
+            glGetIntegerv(GL_VIEWPORT, viewport);
+            if (viewport[0] != 0 || viewport[1] != 0 ||
+                viewport[2] != capture_extent || viewport[3] != capture_extent)
+                throw std::runtime_error("Local effect did not restore root viewport");
+            return pixels;
+        }, true);
+    std::cout << "GL/GLES local effect-chain full-frame RGBA / halo / clip / budget PASS\n";
+}
+
+template<class Factory>
+void verify_gaussian_budgets(Factory create)
+{
+    const auto& asset = shader::gaussian5_asset();
+    for (int kind = 0; kind < 2; ++kind)
+    {
+        CaptureExtent extent;
+        ResourceLimits limits;
+        limits.max_layer_pixels = (kind == 0 ? 1U : 3U) * capture_extent * capture_extent;
+        limits.max_layer_work_pixels = (kind == 1 ? 2U : 4U) * capture_extent * capture_extent;
+        auto canvas = create(TargetAlphaMode::PremultipliedSourceOver, extent, limits);
+        bool rejected = false;
+        try { canvas->begin_gaussian_layer(1.0f, asset); }
+        catch (const std::length_error&) { rejected = true; }
+        if (!rejected) throw std::runtime_error("Gaussian scratch/work budget not enforced");
+        // Rejection must not publish a partial scope.
+        canvas->set_clear_color(color(0,0,0,0));
+        canvas->begin_layer(1.0f);
+        canvas->set_fill_color(color(255,0,0,255));
+        canvas->fill_rect(2,2,8,8);
+        canvas->end_layer();
+        canvas->draw_frame();
+        const auto pixels = canvas->read_pixels();
+        canvas->present_frame();
+        expect_capture_pixel(pixels,5,5,{255,0,0,255});
+    }
+}
+#endif
 
 // Actual same-context layer draws: the two half-alpha children are captured
 // first, then the group is multiplied by 0.5 exactly once. No CPU copy is
@@ -336,6 +511,9 @@ void verify_capture_pixels(Factory create)
         expect_capture_pixel(pixels, 1, 25, {0, 0, 0, 0});
         verify_group_pixels(*canvas, capture);
         verify_nested_pixels(*canvas);
+#if defined(GCANVAS_ENABLE_SHADER_RUNTIME)
+        verify_gaussian_layer_pixels(*canvas);
+#endif
         if (capture)
         {
             // A previous scissor must not restrict the next transparent clear.
@@ -363,6 +541,11 @@ void verify_capture_pixels(Factory create)
             verify_layer_resize(*canvas, extent);
     }
     verify_layer_budgets(create);
+#if defined(GCANVAS_ENABLE_SHADER_RUNTIME)
+    verify_gaussian_budgets(create);
+    verify_variable_gaussian_pixels(create);
+    verify_local_effect_pixels(create);
+#endif
 }
 } // namespace gcanvas::test
 
