@@ -5,6 +5,7 @@
 #include <imm.h>
 
 #include <algorithm>
+#include <array>
 #include <exception>
 #include <stdexcept>
 #include <string>
@@ -64,6 +65,67 @@ namespace gcanvas::detail
                                     result.data(), size, nullptr, nullptr) != size)
                 throw std::runtime_error("IMM UTF-8 conversion failed");
             return result;
+        }
+
+        bool preserves_keyboard_state()
+        {
+            // Check the actual build number, independent of the host application's manifest.
+            static const bool supported = [] {
+                using VersionQuery = LONG(WINAPI*)(OSVERSIONINFOW*);
+                const HMODULE ntdll = GetModuleHandleW(L"ntdll.dll");
+                const auto query = ntdll ? reinterpret_cast<VersionQuery>(
+                                               GetProcAddress(ntdll, "RtlGetVersion"))
+                                         : nullptr;
+                OSVERSIONINFOW version{};
+                version.dwOSVersionInfoSize = sizeof(version);
+                return query && query(&version) == 0 &&
+                       (version.dwMajorVersion > 10 ||
+                        (version.dwMajorVersion == 10 && version.dwBuildNumber >= 14393));
+            }();
+            return supported;
+        }
+
+        constexpr bool printable_bmp_character(unsigned int unit)
+        {
+            return unit >= 0x20 && !(unit >= 0x7f && unit < 0xa0) &&
+                   !(unit >= 0xd800 && unit <= 0xdfff) &&
+                   !(unit >= 0xfdd0 && unit <= 0xfdef) && unit < 0xfffe;
+        }
+
+        constexpr unsigned int shift_only = 0x0100;
+
+        unsigned int native_key_for_character(wchar_t character, HKL layout)
+        {
+            return static_cast<unsigned short>(VkKeyScanExW(character, layout));
+        }
+
+        wchar_t unambiguous_shifted_character(UINT vk, HKL layout)
+        {
+            struct ReverseShiftMap
+            {
+                HKL layout = nullptr;
+                std::array<wchar_t, 256> characters{};
+            };
+            thread_local ReverseShiftMap map;
+            if (map.layout != layout)
+            {
+                constexpr wchar_t ambiguous = L'\uffff';
+                map.characters.fill(0);
+                for (unsigned int unit = 0x20; unit < 0xfffe; ++unit)
+                {
+                    if (!printable_bmp_character(unit))
+                        continue;
+                    const auto character = static_cast<wchar_t>(unit);
+                    const auto key = native_key_for_character(character, layout);
+                    if ((key & 0xff00) == shift_only)
+                    {
+                        auto& entry = map.characters[key & 0xff];
+                        entry = entry ? ambiguous : character;
+                    }
+                }
+                map.layout = layout;
+            }
+            return map.characters[vk];
         }
 
         std::wstring read_composition(HIMC context, DWORD index)
@@ -130,6 +192,43 @@ namespace gcanvas::detail
             // rejects a cursor splitting a surrogate pair.
             return to_utf8(preedit.substr(0, static_cast<std::size_t>(position))).size();
         }
+    }
+
+    std::string win32_shifted_key_name(HKL layout, int scancode)
+    {
+        if (!layout || scancode <= 0 || scancode >= 0x200 || !(scancode & 0xff) ||
+            !preserves_keyboard_state())
+            return {};
+
+        // GLFW encodes E0 scan codes by setting bit 8. MapVirtualKeyExW expects E0 in the high byte.
+        const auto native_scan = static_cast<UINT>((scancode & 0xff) |
+                                                   ((scancode & 0x100) ? 0xe000 : 0));
+        const UINT vk = MapVirtualKeyExW(native_scan, MAPVK_VSC_TO_VK_EX, layout);
+        if (!vk || vk >= 256)
+            return {};
+
+        BYTE state[256]{};
+        state[VK_SHIFT] = 0x80;
+        state[VK_LSHIFT] = 0x80;
+        wchar_t text[16]{};
+        constexpr UINT preserve_state = 1U << 2U;
+        const int count = ToUnicodeEx(vk, static_cast<UINT>(scancode), state, text,
+                                      static_cast<int>(sizeof(text) / sizeof(text[0])),
+                                      preserve_state, layout);
+        if (count <= 0)
+            return {};
+
+        // Even in read-only mode the forward query can incorporate a pending dead key.
+        // Verify the result against the reverse layout mapping. On a mismatch, use the
+        // unique Shift-only BMP mapping if there is one. The forward query above excludes
+        // dead keys, which VkKeyScanExW can also report as valid reverse mappings.
+        wchar_t character = text[0];
+        if (count != 1 || !printable_bmp_character(character) ||
+            native_key_for_character(character, layout) != (shift_only | vk))
+            character = unambiguous_shifted_character(vk, layout);
+
+        return printable_bmp_character(character) ? to_utf8(std::wstring_view(&character, 1))
+                                                   : std::string{};
     }
 
     std::vector<composition_clause> decode_imm_clauses(
