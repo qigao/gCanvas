@@ -33,6 +33,7 @@ namespace gcanvas::detail
     {
         std::vector<MeshQuad> mask_quads;
         MeshQuad paint_quad;
+        MeshPoint mask_minimum{}, mask_maximum{}; // actual emitted stencil geometry
         MeshPoint paint_uv_min{0.0f, 0.0f};
         MeshPoint paint_uv_max{1.0f, 1.0f};
         PathMaskMode mask_mode = PathMaskMode::EvenOdd;

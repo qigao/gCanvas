@@ -12,6 +12,7 @@
 #include "../../resources.hpp"
 #include "../../layer_region_plan.hpp"
 #include "../../utf8.hpp"
+#include "../../text_glyph_layout.hpp"
 #if defined(GCANVAS_ENABLE_SHADER_RUNTIME)
 #include "../../shader_builtins.hpp"
 #include "../../gaussian_kernel.hpp"
@@ -643,48 +644,18 @@ namespace GCANVAS_GL_PROFILE_NAMESPACE
             return;
         }
 
-        float initialX = x;
-        float scale = (float)_font_size / LOADED_HEIGHT;
-        const std::map<char32_t, character>& characters = _font->get_characters();
         auto* img = static_cast<ImageImplGl*>(&_font->get_image());
         const int sampler_index = frame_sampler(*img);
-        character fallback_character{};
-        const auto fallback = characters.find(0);
-        if (fallback != characters.end())
-            fallback_character = fallback->second;
-
-        for (const char32_t token : text)
+        detail::visit_glyph_placements(
+            _font->get_characters(), _font->get_line_height(), _font_size, x, y, text,
+            [&](const character& ch, float xpos, float ypos, float width, float height)
         {
-            character ch = fallback_character;
-            if (token > 0)
-            {
-                const auto glyph = characters.find(token);
-                ch = glyph == characters.end() ? character{} : glyph->second;
-            }
-
-            if (token == '\n')
-            {
-                y += _font->get_line_height() * scale;
-                x = initialX;
-                continue;
-            }         
-
-            float xpos = x + ch.bearing.x() * scale;
-            float ypos = y + (LOADED_HEIGHT - ch.bearing.y()) * scale;
-
-            float width = ch.size.x() * scale;
-            float height = ch.size.y() * scale;
-            if (width <= 0.0f || height <= 0.0f)
-            {
-                x += ch.advance * scale;
-                continue;
-            }
             const ImageQuad quad = make_image_quad(xpos, ypos, width, height, transform);
 
-            float originx = ch.origin.x() / img->get_width();
-            float originy = ch.origin.y() / img->get_height();
-            float cropx = originx + ch.size.x() / img->get_width();
-            float cropy = originy + ch.size.y() / img->get_height();
+            float originx = ch.origin.get_x() / img->get_width();
+            float originy = ch.origin.get_y() / img->get_height();
+            float cropx = originx + ch.size.get_x() / img->get_width();
+            float cropy = originy + ch.size.get_y() / img->get_height();
             const vec2 uv_minimum(originx, originy);
             const vec2 uv_maximum(cropx, cropy);
             vec2 inset_delta{};
@@ -728,9 +699,7 @@ namespace GCANVAS_GL_PROFILE_NAMESPACE
                 //{(float)!(_font->is_color_font()), 0, 0},          // is_msdf
             });
             impl->queue_color_call();
-
-            x += ch.advance * scale;
-        }
+        });
     }
 
 
@@ -1384,6 +1353,31 @@ namespace GCANVAS_GL_PROFILE_NAMESPACE
         record_effect_layer(opacity, stages, count, nullptr, nullptr);
     }
 
+    bool ContextImplGl::select_local_effect_layer(float opacity, const LayerEffectStage* stages,
+                                                   std::size_t count, LayerPixelRect source,
+                                                   LayerPixelRect requested_output) const
+    {
+        shader_resources->require_owner_thread();
+        if (!layer_limits().local_effect_layers)
+            return false;
+        if (local_layer_region_ || layer_count_ != 0U)
+            throw std::logic_error("Local effect selection requires the only layer in its frame");
+        const auto target = _backend == Backend::OpenGLES
+            ? shader::Target::OpenGLES300 : shader::Target::OpenGL410;
+        std::array<const ShaderAsset*, 2> pinned{};
+        for (std::size_t i = 0; i < pinned.size(); ++i)
+            if (layer_filter_programs_[i].asset)
+                pinned[i] = &*layer_filter_programs_[i].asset;
+        const auto admitted = detail::admit_layer_effect(stages, count, target, pinned, true);
+        detail::LayerRegionPlan local{};
+        if (!detail::plan_layer_regions(admitted.plan, _width, _height, source, requested_output, local))
+            throw std::invalid_argument("Invalid or overflowing local layer region");
+        if (!detail::local_region_reduces_work(local, admitted.cost.work_units))
+            return false;
+        validate_layer_begin(opacity, true, admitted.cost.work_units + admitted.plan.pass_count, &local);
+        return true;
+    }
+
     void ContextImplGl::begin_local_effect_layer(float opacity, const LayerEffectStage* stages,
                                                  std::size_t count, LayerPixelRect source,
                                                  LayerPixelRect requested_output)
@@ -1447,8 +1441,9 @@ namespace GCANVAS_GL_PROFILE_NAMESPACE
     }
 #endif
 
-    void ContextImplGl::begin_layer_impl(float opacity, bool filter, std::size_t added_work,
-                                        std::size_t filter_index, const detail::LayerRegionPlan* local)
+    void ContextImplGl::validate_layer_begin(float opacity, bool filter,
+                                               std::size_t added_work,
+                                               const detail::LayerRegionPlan* local) const
     {
 #if defined(GCANVAS_ENABLE_SHADER_RUNTIME)
         shader_resources->require_owner_thread();
@@ -1486,6 +1481,12 @@ namespace GCANVAS_GL_PROFILE_NAMESPACE
             storage.size() > static_cast<std::size_t>(std::numeric_limits<int>::max()))
             throw std::length_error("Layer frame work budget exceeded");
 
+    }
+
+    void ContextImplGl::begin_layer_impl(float opacity, bool filter, std::size_t added_work,
+                                        std::size_t filter_index, const detail::LayerRegionPlan* local)
+    {
+        validate_layer_begin(opacity, filter, added_work, local);
         draw_call_indices.push_back({static_cast<int>(storage.size()), -1,
                                      LAYER_BEGIN, -1, opacity, filter, filter_index});
         if (local) local_layer_region_ = *local;
@@ -2241,22 +2242,9 @@ namespace GCANVAS_GL_PROFILE_NAMESPACE
         }
     }
 
-    void ContextImplGl::draw_tessellated_path(const Path& path, const Paint& paint,
-                                                   float line_width,
-                                                   const Transform& transform)
+    void ContextImplGl::submit_path_geometry(const detail::PathGeometry& geometry)
     {
         ContextImplGl* impl = getImpl(this);
-        const Transform device_transform =
-            Transform::scaling(impl->_metrics.scale_x * impl->_metrics.dpi_scale,
-                               impl->_metrics.scale_y * impl->_metrics.dpi_scale) *
-            Transform::translation(impl->_metrics.offset_x, impl->_metrics.offset_y) * transform;
-        detail::PathGeometry geometry =
-            detail::tessellate_path(path, paint, device_transform, line_width,
-                                    _resource_limits.max_path_mesh_quads,
-                                    _resource_limits.path_paint_texture_size);
-        if (geometry.mask_quads.empty())
-            return;
-
         const std::size_t required = geometry.mask_quads.size() + 1U;
         if (required > static_cast<std::size_t>(std::numeric_limits<int>::max()) ||
             impl->storage.size() >

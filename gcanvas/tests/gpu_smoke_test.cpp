@@ -341,6 +341,17 @@ namespace
         const gcanvas::Transform transform =
             gcanvas::Transform::translation(75.0f, 5.0f) *
             gcanvas::Transform::rotation(3.14159265358979323846f * 0.5f);
+        canvas.use_default_font();
+        const auto& font = canvas.get_default_font();
+        const auto advance = canvas.measure_text("HI");
+        const auto covered = canvas.text_quad_bounds("HI", font, 24, 0.0f, 0.0f, transform);
+        const auto smaller = canvas.text_quad_bounds("HI", font, 12, 0.0f, 0.0f, transform);
+        if (covered.empty() || smaller.empty() || canvas.measure_text("HI") != advance ||
+            !canvas.text_quad_bounds("", font, 24, 0.0f, 0.0f, transform).empty())
+        {
+            std::cerr << backend << " glyph bounds query changed text state or failed\n";
+            return false;
+        }
         canvas.draw_text(0.0f, 0.0f, "HI", transform);
         canvas.draw_frame();
         const auto pixels = canvas.read_pixels();
@@ -349,6 +360,22 @@ namespace
         const std::size_t untransformed =
             count_bright_pixels(canvas, pixels, backend, width, height, 80, 6, 95, 32);
         canvas.present_frame();
+        if (pixels.size() != static_cast<std::size_t>(width) * height * 4U)
+            return false;
+        for (int y = 0; y < height; ++y)
+        {
+            for (int x = 0; x < width; ++x)
+            {
+                const auto pixel = sample_pixel(pixels, backend, width, height, x, y);
+                if ((pixel[0] || pixel[1] || pixel[2]) &&
+                    (x < covered.x0 || x >= covered.x1 || y < covered.y0 || y >= covered.y1))
+                {
+                    std::cerr << backend << " rendered a glyph outside its physical bounds\n";
+                    return false;
+                }
+            }
+        }
+        std::cout << backend << " affine glyph bounds contain all rendered pixels\n";
         if (rotated < 8U || untransformed != 0U)
         {
             std::cerr << backend << " affine text coverage mismatch: rotated=" << rotated
@@ -484,6 +511,82 @@ namespace
             std::cerr << backend << " rounded/circle shadow coverage mismatch\n";
         }
         return primitive_ok;
+    }
+
+    void verify_prepared_paths(gcanvas::Context& canvas, const std::string& backend,
+                               int width, int height)
+    {
+        using namespace gcanvas;
+        Path path;
+        path.move_to(0, 7).cubic_to(2, -3, 18, -3, 20, 7).line_to(13, 15).close();
+        const auto gradient = Paint::linear_gradient(0, 0, 20, 0,
+            {{0.0f, color(255, 0, 0, 255)}, {1.0f, color(0, 0, 255, 255)}});
+        const auto stroke = Paint::solid(color(0, 255, 0, 255));
+        const auto transform = Transform::translation(12, 7) * Transform::rotation(0.2f);
+        constexpr float line_width = 3.0f;
+        const auto original_budget = canvas.prepared_path_quad_budget();
+        auto remaining = original_budget;
+        const auto fill = canvas.prepare_path(path, gradient, 0.0f, transform, remaining);
+        const auto after_fill = remaining;
+        const auto edge = canvas.prepare_path(path, stroke, line_width, transform, remaining);
+        if (fill.bounds().empty() || edge.bounds().empty() ||
+            !(remaining < after_fill && after_fill < original_budget))
+            throw std::runtime_error("Prepared path bounds or accumulated mesh charge is missing");
+
+        std::size_t exhausted = 1;
+        bool refused = false;
+        try { (void)canvas.prepare_path(path, gradient, 0.0f, transform, exhausted); }
+        catch (const std::length_error&) { refused = true; }
+        if (!refused || exhausted != 1)
+            throw std::runtime_error("Prepared path did not preserve an exhausted budget");
+
+        const auto metrics = canvas.metrics();
+        auto shifted = metrics;
+        shifted.offset_x += 1.0f;
+        canvas.set_metrics(shifted);
+        bool stale = false;
+        try { canvas.submit_prepared_path(fill); }
+        catch (const std::logic_error&) { stale = true; }
+        canvas.set_metrics(metrics);
+        if (!stale)
+            throw std::runtime_error("Prepared geometry accepted a changed projection");
+
+        const auto read_frame = [&] {
+            canvas.draw_frame();
+            auto pixels = canvas.read_pixels();
+            canvas.present_frame();
+            return pixels;
+        };
+        canvas.set_clear_color(color(0, 0, 0, 255));
+        canvas.fill_path(path, gradient, transform);
+        canvas.stroke_path(path, stroke, line_width, transform);
+        const auto direct = read_frame();
+
+        path.clear();
+        canvas.set_clear_color(color(0, 0, 0, 255));
+        canvas.submit_prepared_path(fill);
+        canvas.submit_prepared_path(edge);
+        const auto replay = read_frame();
+        if (replay != direct || replay.size() != static_cast<std::size_t>(width) * height * 4U)
+            throw std::runtime_error("Prepared path pixels differ from direct fill and stroke");
+
+        const auto bounds = edge.bounds();
+        bool visible = false;
+        for (int y = 0; y < height; ++y)
+        {
+            for (int x = 0; x < width; ++x)
+            {
+                const auto pixel = sample_pixel(replay, backend, width, height, x, y);
+                if (!pixel[0] && !pixel[1] && !pixel[2])
+                    continue;
+                visible = true;
+                if (x < bounds.x0 || x >= bounds.x1 || y < bounds.y0 || y >= bounds.y1)
+                    throw std::runtime_error("Prepared path pixels escaped their physical bounds");
+            }
+        }
+        if (!visible)
+            throw std::runtime_error("Prepared path did not render visible pixels");
+        std::cout << backend << " prepared path replay and physical bounds PASS\n";
     }
 
     bool verify_path_features(gcanvas::Context& canvas, const std::string& backend, int width,
@@ -1259,6 +1362,8 @@ int main(int argc, char** argv)
             std::cerr << backend << " path/gradient/transform pixel mismatch\n";
             return 5;
         }
+
+        verify_prepared_paths(canvas, backend, actual_width, actual_height);
 
         if (!render_affine_text_and_verify(canvas, backend, actual_width, actual_height))
             return 15;

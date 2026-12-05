@@ -11,6 +11,7 @@
 #include "../../layer_region_plan.hpp"
 #include "../../path_tessellator.hpp"
 #include "../../utf8.hpp"
+#include "../../text_glyph_layout.hpp"
 #ifdef GCANVAS_ENABLE_SHADER_RUNTIME
 #include "../../gaussian_kernel.hpp"
 #include "../../layer_filter_contract.hpp"
@@ -485,47 +486,17 @@ namespace gcanvas
             return;
         }
 
-        float initialX = x;
-        float scale = (float)_font_size / LOADED_HEIGHT;
-        const std::map<char32_t, character>& characters = _font->get_characters();
         auto* img = static_cast<ImageImplVulkan*>(&_font->get_image());
-        character fallback_character{};
-        const auto fallback = characters.find(0);
-        if (fallback != characters.end())
-            fallback_character = fallback->second;
-
-        for (const char32_t token : text)
+        detail::visit_glyph_placements(
+            _font->get_characters(), _font->get_line_height(), _font_size, x, y, text,
+            [&](const character& ch, float xpos, float ypos, float width, float height)
         {
-            character ch = fallback_character;
-            if (token > 0)
-            {
-                const auto glyph = characters.find(token);
-                ch = glyph == characters.end() ? character{} : glyph->second;
-            }
-
-            if (token == '\n')
-            {
-                y += _font->get_line_height() * scale;
-                x = initialX;
-                continue;
-            }
-
-            float xpos = x + ch.bearing.x() * scale;
-            float ypos = y + (LOADED_HEIGHT - ch.bearing.y()) * scale;
-
-            float width = ch.size.x() * scale;
-            float height = ch.size.y() * scale;
-            if (width <= 0.0f || height <= 0.0f)
-            {
-                x += ch.advance * scale;
-                continue;
-            }
             const ImageQuad quad = make_image_quad(xpos, ypos, width, height, transform);
 
-            float originx = ch.origin.x() / img->get_width();
-            float originy = ch.origin.y() / img->get_height();
-            float cropx = originx + ch.size.x() / img->get_width();
-            float cropy = originy + ch.size.y() / img->get_height();
+            float originx = ch.origin.get_x() / img->get_width();
+            float originy = ch.origin.get_y() / img->get_height();
+            float cropx = originx + ch.size.get_x() / img->get_width();
+            float cropy = originy + ch.size.get_y() / img->get_height();
             const vec2 uv_minimum(originx, originy);
             const vec2 uv_maximum(cropx, cropy);
             vec2 inset_delta{};
@@ -568,8 +539,7 @@ namespace gcanvas
                                                       : (morphology_radius > 0.0f ? 4.0f : 0.0f)},
             });
 
-            x += ch.advance * scale;
-        }
+        });
     }
 
     void ContextImplVulkan::draw_image(float x, float y, float width, float height, Image& image,
@@ -994,6 +964,31 @@ namespace gcanvas
         record_effect_layer(opacity, stages, count, nullptr, nullptr);
     }
 
+    bool ContextImplVulkan::select_local_effect_layer(float opacity, const LayerEffectStage* stages,
+                                                   std::size_t count, LayerPixelRect source,
+                                                   LayerPixelRect requested_output) const
+    {
+        shader_runtime_->require_owner_thread();
+        if (!layer_limits().local_effect_layers)
+            return false;
+        if (local_layer_region_ || layer_count_ != 0U)
+            throw std::logic_error("Local effect selection requires the only layer in its frame");
+        const auto target = shader::Target::Vulkan;
+        std::array<const ShaderAsset*, 2> pinned{};
+        for (std::size_t i = 0; i < pinned.size(); ++i)
+            if (layer_filter_programs_[i].asset)
+                pinned[i] = &*layer_filter_programs_[i].asset;
+        const auto admitted = detail::admit_layer_effect(stages, count, target, pinned, true);
+        detail::LayerRegionPlan local{};
+        if (!detail::plan_layer_regions(admitted.plan, _width, _height, source, requested_output, local))
+            throw std::invalid_argument("Invalid or overflowing local layer region");
+        const auto work = admitted.cost.work_units + admitted.plan.pass_count;
+        if (!detail::local_region_reduces_work(local, work))
+            return false;
+        validate_layer_begin(opacity, true, work, &local);
+        return true;
+    }
+
     void ContextImplVulkan::begin_local_effect_layer(float opacity, const LayerEffectStage* stages,
                                                      std::size_t count, LayerPixelRect source,
                                                      LayerPixelRect requested_output)
@@ -1040,9 +1035,9 @@ namespace gcanvas
                 layer_filter_programs_[i].asset.emplace(*admitted.assets[i]);
     }
 
-    void ContextImplVulkan::begin_layer_impl(float opacity, bool filter,
-                                             std::size_t added_work, std::size_t filter_index,
-                                             const detail::LayerRegionPlan* local)
+    void ContextImplVulkan::validate_layer_begin(float opacity, bool filter,
+                                               std::size_t added_work,
+                                               const detail::LayerRegionPlan* local) const
     {
         shader_runtime_->require_owner_thread();
         if (external_target_ && target_alpha_ != TargetAlphaMode::PremultipliedSourceOver)
@@ -1097,6 +1092,13 @@ namespace gcanvas
             layer_count_ >= uniform_rect_capacity || budget == detail::LayerFrameBudget::Work)
             throw std::length_error("Vulkan layer frame work/count budget exceeded");
 
+    }
+
+    void ContextImplVulkan::begin_layer_impl(float opacity, bool filter,
+                                             std::size_t added_work, std::size_t filter_index,
+                                             const detail::LayerRegionPlan* local)
+    {
+        validate_layer_begin(opacity, filter, added_work, local);
         // Reserve both command records before publishing either. A layer
         // owns its clip and records a split independent of mask geometry.
         draw_sequence_chain.reserve(draw_sequence_chain.size() + 1U);
@@ -1574,26 +1576,17 @@ namespace gcanvas
 #endif
     }
 
-    void ContextImplVulkan::draw_tessellated_path(const Path& path, const Paint& paint,
-                                                   float line_width,
-                                                   const Transform& transform)
+    std::size_t ContextImplVulkan::available_path_mesh_quads() const
+    {
+        if (storage.size() + 1U >= uniform_rect_capacity)
+            throw std::length_error("Vulkan path storage limit reached");
+        return (std::min)(_resource_limits.max_path_mesh_quads,
+                          uniform_rect_capacity - storage.size() - 1U);
+    }
+
+    void ContextImplVulkan::submit_path_geometry(const detail::PathGeometry& geometry)
     {
         ContextImplVulkan* impl = getImpl(this);
-        const Transform device_transform =
-            Transform::scaling(impl->_metrics.scale_x * impl->_metrics.dpi_scale,
-                               impl->_metrics.scale_y * impl->_metrics.dpi_scale) *
-            Transform::translation(impl->_metrics.offset_x, impl->_metrics.offset_y) * transform;
-        if (impl->storage.size() + 1U >= uniform_rect_capacity)
-            throw std::length_error("Vulkan path storage limit reached");
-        const std::size_t available_quads =
-            uniform_rect_capacity - impl->storage.size() - 1U;
-        detail::PathGeometry geometry = detail::tessellate_path(
-            path, paint, device_transform, line_width,
-            std::min(_resource_limits.max_path_mesh_quads, available_quads),
-            _resource_limits.path_paint_texture_size);
-        if (geometry.mask_quads.empty())
-            return;
-
         const std::size_t required = geometry.mask_quads.size() + 1U;
         if (required > std::numeric_limits<std::uint32_t>::max() ||
             impl->storage.size() > std::numeric_limits<std::uint32_t>::max() - required ||

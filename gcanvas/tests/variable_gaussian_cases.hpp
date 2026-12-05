@@ -373,6 +373,11 @@ void verify_local_effect_frames(Create create, Reset reset, Submit submit, bool 
     canvas = &create(limits);
     if (!canvas->layer_limits().local_effect_layers)
         throw std::runtime_error("Local effect capability missing");
+    if (!canvas->select_local_effect_layer(.75f, stages, 2U, cases[0].source, cases[0].output) ||
+        canvas->layer_limits().retained_local_pixels != 0U)
+        throw std::runtime_error("Read-only local selection did not admit exact budget");
+    if (canvas->select_local_effect_layer(1.0f, stages, 2U, {0,0,32,32}, {0,0,32,32}))
+        throw std::runtime_error("Local selection admitted equally sized full target");
     bool full_denied = false;
     try { canvas->begin_effect_layer(1.0f, stages, 2U); }
     catch (const std::length_error&) { full_denied = true; }
@@ -402,6 +407,10 @@ void verify_local_effect_frames(Create create, Reset reset, Submit submit, bool 
         if (kind == 0) --short_limits.max_layer_pixels;
         else --short_limits.max_layer_work_pixels;
         canvas = &create(short_limits);
+        bool preflight_denied = false;
+        try { static_cast<void>(canvas->select_local_effect_layer(1.0f, stages, 2U, cases[0].source, cases[0].output)); }
+        catch (const std::length_error&) { preflight_denied = true; }
+        if (!preflight_denied) throw std::runtime_error("Read-only local preflight ignored budget");
         bool denied = false;
         try { canvas->begin_local_effect_layer(1.0f, stages, 2U, cases[0].source, cases[0].output); }
         catch (const std::length_error&) { denied = true; }
