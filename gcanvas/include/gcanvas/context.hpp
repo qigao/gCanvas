@@ -563,6 +563,7 @@ namespace gcanvas
         void validate_resource(const Font& font) const;
         void validate_transform(const Transform& transform) const;
         void validate_rect_mask(float x, float y, float width, float height) const;
+        LayerPixelRect project_rect_mask(float x, float y, float width, float height) const;
         void validate_convex_mask(const std::vector<vec2>& vertices) const;
         ImageQuad make_image_quad(float x, float y, float width, float height,
                                   const Transform& transform) const;

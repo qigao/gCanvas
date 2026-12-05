@@ -1262,28 +1262,11 @@ namespace GCANVAS_GL_PROFILE_NAMESPACE
 
     void ContextImplGl::set_rect_mask(float x, float y, float width, float height)
     {
-        validate_rect_mask(x, y, width, height);
+        const auto mask = project_rect_mask(x, y, width, height);
         ContextImplGl* impl = getImpl(this);
-        const float scale_x = impl->_metrics.scale_x * impl->_metrics.dpi_scale;
-        const float scale_y = impl->_metrics.scale_y * impl->_metrics.dpi_scale;
-        const auto clamp_x = [&](float value) {
-            return (std::min)(static_cast<float>(_width), (std::max)(0.0f, value));
-        };
-        const auto clamp_y = [&](float value) {
-            return (std::min)(static_cast<float>(_height), (std::max)(0.0f, value));
-        };
-        const float left = clamp_x(x * scale_x);
-        const float right = clamp_x((x + width) * scale_x);
-        const float framebuffer_height = static_cast<float>(_height);
-        const float bottom = clamp_y(framebuffer_height - (y + height) * scale_y);
-        const float top = clamp_y(framebuffer_height - y * scale_y);
-        const GLint device_x = static_cast<GLint>(std::floor(left));
-        const GLint device_y = static_cast<GLint>(std::floor(bottom));
-        const GLint device_right = static_cast<GLint>(std::ceil((std::max)(left, right)));
-        const GLint device_top = static_cast<GLint>(std::ceil((std::max)(bottom, top)));
         impl->current_type = ContextImplGl::SCISSOR;
         impl->scissor_primitives.push_back(
-            {device_x, device_y, device_right - device_x, device_top - device_y});
+            {mask.x0, _height - mask.y1, mask.x1 - mask.x0, mask.y1 - mask.y0});
         impl->draw_call_indices.push_back({(int)impl->storage.size(),
                                            (int)impl->scissor_primitives.size() - 1,
                                              ContextImplGl::SCISSOR});
