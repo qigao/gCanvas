@@ -223,6 +223,7 @@ namespace gcanvas
         // This is key identity, never committed text or a shifted character.
         std::string key_name{};
         // Native Shift-only layout translation, empty when not provided.
+        // Win32 requires a verifiable, single-character Shift mapping.
         // This describes the key, not a committed character.
         std::string shifted_key_name{};
         // Window-local native press/repeat scope ID; zero when unavailable.

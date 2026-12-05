@@ -15,6 +15,8 @@ namespace gcanvas::detail
     class NativeCallbackErrorState;
     class WindowListenerState;
 
+    std::string win32_shifted_key_name(HKL layout, int scancode);
+
     // Convert the actual IMM Unicode attribute and clause buffers. Both may
     // be absent; nonempty buffers must match the preedit snapshot.
     std::vector<composition_clause> decode_imm_clauses(

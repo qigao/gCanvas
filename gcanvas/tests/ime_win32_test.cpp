@@ -3,6 +3,7 @@
 #include "window_listener_state.hpp"
 #include <imm.h>
 
+#include <cstdio>
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -70,6 +71,97 @@ namespace
         HIMC previous_;
     };
 
+    void verify_shifted_key_layout()
+    {
+        // Exercise the real layout of this test's owner thread. ToUnicodeEx
+        // accepts a supplied HKL, but the pending composition must also be
+        // qualified on the active input locale. Never inject desktop input.
+        const HKL original = GetKeyboardLayout(0);
+        struct RestoreLayout
+        {
+            HKL original;
+            ~RestoreLayout()
+            {
+                if (GetKeyboardLayout(0) != original)
+                    ActivateKeyboardLayout(original, 0);
+            }
+        } restore{original};
+        const auto activate = [](const wchar_t* id) {
+            const HKL layout = LoadKeyboardLayoutW(id, KLF_ACTIVATE | KLF_NOTELLSHELL);
+            if (!layout)
+                throw std::runtime_error("native test keyboard layout unavailable");
+            if (GetKeyboardLayout(0) != layout &&
+                !ActivateKeyboardLayout(layout, 0))
+                throw std::runtime_error("native test keyboard layout activation failed");
+            if (GetKeyboardLayout(0) != layout)
+                throw std::runtime_error("native test keyboard layout not active");
+            return layout;
+        };
+        const HKL international = activate(L"00020409");
+
+        BYTE unmodified[256]{};
+        wchar_t text[16]{};
+        const auto seed_acute = [&] {
+            const int count = ToUnicodeEx(VK_OEM_7, 0x28, unmodified, text, 16, 0, international);
+            if (count >= 0)
+            {
+                std::fprintf(stderr, "acute seed: count=%d first=U+%04X\n", count,
+                             static_cast<unsigned int>(text[0]));
+                throw std::runtime_error("native US International acute dead key missing");
+            }
+        };
+        const auto require_acute_a = [&](const char* stage) {
+            const int count = ToUnicodeEx('A', 0x1e, unmodified, text, 16, 0, international);
+            if (count != 1 || text[0] != L'\x00e1')
+            {
+                std::fprintf(stderr, "%s: count=%d UTF-16=[%04X %04X] HKL=%p active=%p\n",
+                    stage, count, static_cast<unsigned int>(text[0]),
+                    static_cast<unsigned int>(text[1]), static_cast<void*>(international),
+                    static_cast<void*>(GetKeyboardLayout(0)));
+                throw std::runtime_error(stage);
+            }
+        };
+
+        // Establish the real native composition before involving gCanvas.
+        seed_acute();
+        require_acute_a("native acute+A baseline failed");
+
+        // Exercise the cold path with a pending dead key. The forward query
+        // can see it, so verify that only the direct layout name is reported.
+        seed_acute();
+        const auto shifted = gcanvas::detail::win32_shifted_key_name(international, 0x1e);
+        if (GetKeyboardLayout(0) != international)
+            throw std::runtime_error("Shift-only query changed the active keyboard layout");
+        require_acute_a("GUI dead key changed during Shift-only query");
+        if (shifted != "A")
+            throw std::runtime_error("Shift-only query returned composed text for Shift+A");
+
+        seed_acute();
+        const auto shifted_q = gcanvas::detail::win32_shifted_key_name(international, 0x10);
+        require_acute_a("GUI dead key changed during Shift+Q query");
+        if (shifted_q != "Q")
+            throw std::runtime_error("Shift-only query returned the dead key prefix for Shift+Q");
+
+        const auto punctuation = gcanvas::detail::win32_shifted_key_name(international, 0x02);
+        const auto dead = gcanvas::detail::win32_shifted_key_name(international, 0x28);
+        const auto function = gcanvas::detail::win32_shifted_key_name(international, 0x3b);
+        if (punctuation != "!" || !dead.empty() || !function.empty() ||
+            !gcanvas::detail::win32_shifted_key_name(international, -1).empty())
+        {
+            std::fprintf(stderr, "Shift names: punctuation='%s' dead='%s' function='%s'\n",
+                         punctuation.c_str(), dead.c_str(), function.c_str());
+            throw std::runtime_error("native Shift-only punctuation/dead/function key mismatch");
+        }
+
+        const HKL us = activate(L"00000409");
+        if (us == international ||
+            gcanvas::detail::win32_shifted_key_name(us, 0x28) != "\"")
+            throw std::runtime_error("Shift-only query did not use the native US layout");
+        if (activate(L"00020409") != international ||
+            !gcanvas::detail::win32_shifted_key_name(international, 0x28).empty())
+            throw std::runtime_error("Shift-only query did not restore the international layout");
+    }
+
     struct Record
     {
         gcanvas::text_input_kind kind;
@@ -99,6 +191,7 @@ int main()
         // A clause may not split a UTF-16 surrogate pair.
     }
     NativeWindow window;
+    verify_shifted_key_layout();
     NativeImmContext native_context(window.get());
     auto listeners = std::make_shared<gcanvas::detail::WindowListenerState>();
     gcanvas::detail::NativeCallbackErrorState errors;

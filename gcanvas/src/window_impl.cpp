@@ -1410,6 +1410,8 @@ namespace gcanvas
             shifted = winImpl->_ime->shifted_key_name(scancode, action == GLFW_RELEASE);
             key_input_id = winImpl->_ime->begin_key_input(scancode, action == GLFW_RELEASE);
         }
+#elif defined(_WIN32)
+        shifted = detail::win32_shifted_key_name(GetKeyboardLayout(0), scancode);
 #elif defined(GCANVAS_HAS_X11)
         if (glfwGetPlatform() == GLFW_PLATFORM_X11)
             shifted = x11_shifted_key_name(scancode);
