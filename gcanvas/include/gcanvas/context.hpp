@@ -374,6 +374,18 @@ namespace gcanvas
         /** Measure strict UTF-8 text without changing the context's active font state. */
         vec2 measure_text(const std::string& text, Font& font, int font_size);
 
+        /** Root-space, outward-rounded coverage quad bounds for ordinary text.
+         * Uses the same glyph placement and vertex projection as drawing.
+         * Does not change active font, atlas, or recorded commands.
+         * Includes a two-pixel raster guard and clips to the root extent.
+         * Excludes shadows/blur; an empty result means no intersecting quads.
+         * The caller must use the same font data, size, transform and metrics
+         * for replay. This query alone does not admit a local effect layer.
+         */
+        LayerPixelRect text_quad_bounds(const std::string& text, const Font& font,
+                                        int font_size, float x, float y,
+                                        const Transform& transform = {}) const;
+
         virtual void set_clear_color(color color) = 0;
         virtual void set_rect_mask(float x, float y, float width, float height) = 0;
         /**
@@ -420,6 +432,12 @@ namespace gcanvas
         // is restricted to the required capture. The parent clip applies only
         // to composition. No empty output, other layer in this frame, or
         // custom image Material is admitted by the initial local profile.
+        // Read-only policy selection before beginning a frame. False means
+        // no nonempty, lower-work local plan; an admitted local plan with
+        // insufficient budget or invalid parameters throws, never retries full.
+        virtual bool select_local_effect_layer(float opacity, const LayerEffectStage* stages,
+                                               std::size_t count, LayerPixelRect source,
+                                               LayerPixelRect requested_output) const;
         virtual void begin_local_effect_layer(float opacity, const LayerEffectStage* stages,
                                               std::size_t count, LayerPixelRect source,
                                               LayerPixelRect requested_output);

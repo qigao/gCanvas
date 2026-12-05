@@ -220,6 +220,8 @@ namespace gcanvas
         void begin_layer_impl(float opacity, bool filter, std::size_t work,
                               std::size_t filter_index = 0,
                               const detail::LayerRegionPlan* local = nullptr);
+        void validate_layer_begin(float opacity, bool filter, std::size_t added_work,
+                                  const detail::LayerRegionPlan* local) const;
         void record_effect_layer(float opacity, const LayerEffectStage* stages,
                                  std::size_t count, const LayerPixelRect* source,
                                  const LayerPixelRect* requested);
@@ -443,6 +445,9 @@ namespace gcanvas
                                   int radius, double sigma) override;
         void begin_effect_layer(float opacity, const LayerEffectStage* stages,
                                 std::size_t count) override;
+        bool select_local_effect_layer(float opacity, const LayerEffectStage* stages,
+                                       std::size_t count, LayerPixelRect source,
+                                       LayerPixelRect requested_output) const override;
         void begin_local_effect_layer(float opacity, const LayerEffectStage* stages,
                                       std::size_t count, LayerPixelRect source,
                                       LayerPixelRect requested_output) override;

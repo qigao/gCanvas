@@ -8,6 +8,7 @@
 
 #include "path_tessellator.hpp"
 #include "utf8.hpp"
+#include "text_glyph_layout.hpp"
 
 namespace gcanvas
 {
@@ -296,6 +297,12 @@ namespace gcanvas
     void Context::begin_effect_layer(float, const LayerEffectStage*, std::size_t)
     {
         throw std::logic_error("gCanvas backend does not support ordered layer effects");
+    }
+
+    bool Context::select_local_effect_layer(float, const LayerEffectStage*, std::size_t,
+                                            LayerPixelRect, LayerPixelRect) const
+    {
+        return false;
     }
 
     void Context::begin_local_effect_layer(float, const LayerEffectStage*, std::size_t,
@@ -948,6 +955,64 @@ namespace gcanvas
         if (text.empty())
             return vec2(0.0f, 0.0f);
         return font.measure_dimensions(detail::decode_utf8(text), font_size);
+    }
+
+    LayerPixelRect Context::text_quad_bounds(const std::string& text, const Font& font,
+                                            int font_size, float x, float y,
+                                            const Transform& transform) const
+    {
+        validate_resource(font);
+        if (font_size <= 0 || !std::isfinite(x) || !std::isfinite(y))
+            throw std::invalid_argument("gCanvas text quad bounds require finite position and positive size");
+        validate_transform(transform);
+        if (_width <= 0 || _height <= 0 || _width > 32768 || _height > 32768)
+            throw std::logic_error("gCanvas text quad bounds require an admitted physical extent");
+
+        LayerPixelRect result{};
+        constexpr double guard = 2.0;
+        const auto lower = [](double value, int extent) {
+            return static_cast<int>(std::clamp(std::floor(value) - guard, 0.0,
+                                               static_cast<double>(extent)));
+        };
+        const auto upper = [](double value, int extent) {
+            return static_cast<int>(std::clamp(std::ceil(value) + guard, 0.0,
+                                               static_cast<double>(extent)));
+        };
+        const auto codepoints = detail::decode_utf8(text);
+        detail::visit_glyph_placements(font.get_characters(), font.get_line_height(),
+            font_size, x, y, codepoints,
+            [&](const character&, float gx, float gy, float width, float height)
+        {
+            const auto quad = make_image_quad(gx, gy, width, height, transform);
+            double min_x = std::numeric_limits<double>::infinity();
+            double min_y = min_x;
+            double max_x = -min_x;
+            double max_y = -min_x;
+            for (const auto& vertex : {quad.top_left, quad.top_right,
+                                       quad.bottom_left, quad.bottom_right})
+            {
+                const double px = (static_cast<double>(vertex.get_x()) + 1.0) * _width * 0.5;
+                const double py = (static_cast<double>(vertex.get_y()) + 1.0) * _height * 0.5;
+                if (!std::isfinite(px) || !std::isfinite(py))
+                    throw std::invalid_argument("gCanvas text quad projection overflow");
+                min_x = (std::min)(min_x, px);
+                min_y = (std::min)(min_y, py);
+                max_x = (std::max)(max_x, px);
+                max_y = (std::max)(max_y, py);
+            }
+            const LayerPixelRect glyph{lower(min_x,_width), lower(min_y,_height),
+                                       upper(max_x,_width), upper(max_y,_height)};
+            if (glyph.empty()) return;
+            if (result.empty()) result = glyph;
+            else
+            {
+                result.x0 = (std::min)(result.x0,glyph.x0);
+                result.y0 = (std::min)(result.y0,glyph.y0);
+                result.x1 = (std::max)(result.x1,glyph.x1);
+                result.y1 = (std::max)(result.y1,glyph.y1);
+            }
+        });
+        return result;
     }
 
     int Context::get_width()

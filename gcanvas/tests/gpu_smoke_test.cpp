@@ -341,6 +341,17 @@ namespace
         const gcanvas::Transform transform =
             gcanvas::Transform::translation(75.0f, 5.0f) *
             gcanvas::Transform::rotation(3.14159265358979323846f * 0.5f);
+        canvas.use_default_font();
+        const auto& font = canvas.get_default_font();
+        const auto advance = canvas.measure_text("HI");
+        const auto covered = canvas.text_quad_bounds("HI", font, 24, 0.0f, 0.0f, transform);
+        const auto smaller = canvas.text_quad_bounds("HI", font, 12, 0.0f, 0.0f, transform);
+        if (covered.empty() || smaller.empty() || canvas.measure_text("HI") != advance ||
+            !canvas.text_quad_bounds("", font, 24, 0.0f, 0.0f, transform).empty())
+        {
+            std::cerr << backend << " glyph bounds query changed text state or failed\n";
+            return false;
+        }
         canvas.draw_text(0.0f, 0.0f, "HI", transform);
         canvas.draw_frame();
         const auto pixels = canvas.read_pixels();
@@ -349,6 +360,22 @@ namespace
         const std::size_t untransformed =
             count_bright_pixels(canvas, pixels, backend, width, height, 80, 6, 95, 32);
         canvas.present_frame();
+        if (pixels.size() != static_cast<std::size_t>(width) * height * 4U)
+            return false;
+        for (int y = 0; y < height; ++y)
+        {
+            for (int x = 0; x < width; ++x)
+            {
+                const auto pixel = sample_pixel(pixels, backend, width, height, x, y);
+                if ((pixel[0] || pixel[1] || pixel[2]) &&
+                    (x < covered.x0 || x >= covered.x1 || y < covered.y0 || y >= covered.y1))
+                {
+                    std::cerr << backend << " rendered a glyph outside its physical bounds\n";
+                    return false;
+                }
+            }
+        }
+        std::cout << backend << " affine glyph bounds contain all rendered pixels\n";
         if (rotated < 8U || untransformed != 0U)
         {
             std::cerr << backend << " affine text coverage mismatch: rotated=" << rotated

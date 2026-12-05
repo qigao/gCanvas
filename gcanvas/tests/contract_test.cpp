@@ -2,6 +2,7 @@
 #include "gcanvas/path.hpp"
 #include "gcanvas/window.hpp"
 #include "../src/layer_region_plan.hpp"
+#include "../src/text_glyph_layout.hpp"
 #include <vector>
 
 #include <cmath>
@@ -54,7 +55,52 @@ static_assert(std::is_same_v<
                   std::declval<const std::string&>(), std::declval<gcanvas::Font&>(), 16)),
               gcanvas::vec2>);
 
+static_assert(std::is_same_v<
+    decltype(std::declval<gcanvas::Font&>().get_characters()),
+    const std::map<char32_t, gcanvas::character>&>);
+static_assert(std::is_same_v<
+    decltype(std::declval<const gcanvas::Font&>().measure_dimensions(U"j", 16)),
+    gcanvas::vec2>);
+
 namespace {
+
+bool verify_glyph_placement()
+{
+    using namespace gcanvas;
+    std::map<char32_t, character> glyphs;
+    glyphs.emplace(U'j', character{vec2(14,60),vec2(-4,48),vec2(1,2),16,false});
+    glyphs.emplace(U' ', character{vec2(0,0),vec2(0,0),vec2(0,0),12,false});
+    glyphs.emplace(U'W', character{vec2(42,44),vec2(2,43),vec2(3,4),40,true});
+    glyphs.emplace(0, character{vec2(8,8),vec2(0,8),vec2(5,6),10,false});
+    struct Placement { float x,y,w,h; bool colored; };
+    std::vector<Placement> actual;
+    const auto visit = [&](const character& ch,float x,float y,float w,float h) {
+        actual.push_back({x,y,w,h,ch.has_color});
+    };
+    // Negative bearing, empty advancing space, missing positive codepoint,
+    // newline reset and explicit zero-codepoint fallback. Preserve existing
+    // glyph lookup semantics rather than changing shaping/fallback here.
+    std::u32string text = U"j W\u0301\nW";
+    text.push_back(0);
+    detail::visit_glyph_placements(glyphs,72.0f,32,10.0f,20.0f,text,visit);
+    const std::vector<Placement> expected{
+        {8,28,7,30,false},
+        {25,30.5f,21,22,true},
+        {11,66.5f,21,22,true},
+        {30,84,4,4,false}
+    };
+    if (actual.size()!=expected.size() || glyphs.size()!=4U) return false;
+    for (std::size_t i=0;i<expected.size();++i)
+    {
+        const auto& a=actual[i];
+        const auto& e=expected[i];
+        if (a.x!=e.x || a.y!=e.y || a.w!=e.w || a.h!=e.h || a.colored!=e.colored)
+            return false;
+    }
+    actual.clear();
+    detail::visit_glyph_placements(glyphs,72.0f,32,10.0f,20.0f,U" \u0301",visit);
+    return actual.empty() && glyphs.size()==4U;
+}
 
 bool verify_layer_effect_plan()
 {
@@ -308,6 +354,8 @@ int main()
         return 8;
     if (!verify_layer_regions())
         return 9;
+    if (!verify_glyph_placement())
+        return 10;
     gcanvas::WindowConfig config{};
     gcanvas::ResourceLimits limits{};
     if (config.backend != gcanvas::Backend::OpenGL)

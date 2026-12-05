@@ -1,4 +1,5 @@
 #include "gcanvas/font.hpp"
+#include "text_glyph_layout.hpp"
 
 #include <ft2build.h>
 #include FT_FREETYPE_H
@@ -11,12 +12,12 @@
 
 namespace gcanvas
 {
-    std::map<char32_t, character>& Font::get_characters()
+    const std::map<char32_t, character>& Font::get_characters() const noexcept
     {
         return _characters;
     }
 
-    float Font::get_line_height()
+    float Font::get_line_height() const noexcept
     {
         return _line_height;
     }
@@ -31,7 +32,7 @@ namespace gcanvas
         return _is_color_font;
     }
 
-    std::u32string Font::fit_substring(std::u32string text, int width, int font_size)
+    std::u32string Font::fit_substring(std::u32string text, int width, int font_size) const
     {
         std::u32string _ret = U"";
         int index = fit_one_substring(text, width, font_size);
@@ -69,7 +70,7 @@ namespace gcanvas
         return _ret;
     }
 
-    vec2 Font::measure_dimensions(std::u32string text, int font_size)
+    vec2 Font::measure_dimensions(std::u32string text, int font_size) const
     {
         float x = 0;
         float y = 0;
@@ -80,11 +81,7 @@ namespace gcanvas
 
         for (auto& token : text)
         {
-            character ch = _characters[0];
-            if (token > 0)
-            {
-                ch = _characters[token];
-            }
+            character ch = detail::lookup_glyph(_characters, token);
 
             if (token == '\n')
             {
@@ -168,6 +165,9 @@ namespace gcanvas
 
     void Font::load_from_memory(const unsigned char* data, size_t size)
     {
+        if (_owner != nullptr)
+            throw std::logic_error("Cannot reload a Context-owned font");
+
         if (data == nullptr || size == 0)
         {
             throw std::invalid_argument("Font memory must not be empty");
@@ -301,7 +301,7 @@ namespace gcanvas
         _texture_atlas = create_atlas(tex_width, tex_height, 4, pixels.data());
     }
 
-    int Font::fit_one_substring(std::u32string text, int width, int font_size)
+    int Font::fit_one_substring(std::u32string text, int width, int font_size) const
     {
         int character_index = 0;
         int last_word_index = 0;
@@ -312,11 +312,7 @@ namespace gcanvas
 
         for (auto& token : text)
         {
-            character ch = _characters[0];
-            if (token > 0)
-            {
-                ch = _characters[token];
-            }
+            character ch = detail::lookup_glyph(_characters, token);
 
             if (token == '\n')
             {
