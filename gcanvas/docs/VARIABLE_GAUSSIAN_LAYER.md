@@ -142,6 +142,8 @@ or fallback. Require exact-head CI and parent mixed-identity qualification.
 FlexUI native variable properties and local extent optimization remain open.
 
 In the standalone repository, use the shader compiler preset for artifact
-verification and the shader runtime presets for embedded assets. Linux GLES
-pixel coverage uses `slate test --preset shader-gles --label opengles` after
-restoring the shader SDK. Runtime GPU tests do not depend on Slang.
+verification and the shader runtime presets for embedded assets. On Linux,
+restore the shader SDK and the vcpkg `shader` feature. Run GLES pixel coverage
+with `slate test --preset shader-gles --label opengles`. Add the vcpkg `vulkan`
+feature for `slate test --preset shader-vulkan --label gcanvas`, which covers
+desktop OpenGL and Vulkan. Runtime GPU tests do not depend on Slang.

@@ -67,7 +67,10 @@
     "gcanvas_vma": {
       "when": { "config": ["vulkan", "shader-vulkan"] },
       "provider": { "root": "$vcpkg", "port": "vulkan-memory-allocator" },
-      "public": { "requiredIncludeDirs": ["$vcpkg/include/vma"] }
+      "variants": [{
+        "when": { "os": "windows" },
+        "public": { "requiredIncludeDirs": ["$vcpkg/include/vma"] }
+      }]
     }
   }
 }
