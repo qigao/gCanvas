@@ -3,6 +3,7 @@
 
 #include <map>
 #include <memory>
+#include <utility>
 
 #include "gcanvas/gcanvas.hpp"
 #include "gcanvas/image.hpp"
@@ -30,13 +31,14 @@ namespace gcanvas
         Font(const Font&) = delete;
         Font& operator=(const Font&) = delete;
 
-        std::map<char32_t, character>& get_characters();
-        float get_line_height();
+        // Metadata is fixed after the Context-owned font is loaded.
+        const std::map<char32_t, character>& get_characters() const noexcept;
+        float get_line_height() const noexcept;
         gcanvas::Image& get_image();
         bool is_color_font();
 
-        std::u32string fit_substring(std::u32string text, int width, int font_size);
-        vec2 measure_dimensions(std::u32string text, int font_size);
+        std::u32string fit_substring(std::u32string text, int width, int font_size) const;
+        vec2 measure_dimensions(std::u32string text, int font_size) const;
 
         static std::string UnicodeToUTF8(unsigned int unicode);
 
@@ -44,21 +46,25 @@ namespace gcanvas
         std::string _name;
         bool _is_color_font = false;
 
-        float _line_height = 0;
-
         std::unique_ptr<Image> _texture_atlas;
-        Context* _owner = nullptr;
-        std::map<char32_t, character> _characters;
 
         Font() = default;
+        // Construct metadata before publication (e.g. backend-provided
+        // faces). There is no mutable metadata accessor after construction.
+        Font(float line_height, std::map<char32_t, character> characters)
+            : _line_height(line_height), _characters(std::move(characters)) {}
+
 
         void load_from_file(std::string file_path);
         void load_from_memory(const unsigned char* data, size_t size);
-        int fit_one_substring(std::u32string text, int width, int font_size);
+        int fit_one_substring(std::u32string text, int width, int font_size) const;
         virtual std::unique_ptr<Image> create_atlas(int width, int height, int components,
                                                     const unsigned char* data) = 0;
 
     private:
+        float _line_height = 0;
+        Context* _owner = nullptr;
+        std::map<char32_t, character> _characters;
         friend class Context;
     };
 

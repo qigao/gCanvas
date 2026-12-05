@@ -187,6 +187,8 @@ namespace GCANVAS_GL_PROFILE_NAMESPACE
         void begin_layer_impl(float opacity, bool filter, std::size_t added_work,
                               std::size_t filter_index = 0,
                               const detail::LayerRegionPlan* local = nullptr);
+        void validate_layer_begin(float opacity, bool filter, std::size_t added_work,
+                                  const detail::LayerRegionPlan* local) const;
         void set_local_layer_scissor(LayerPixelRect area) const;
 #if defined(GCANVAS_ENABLE_SHADER_RUNTIME)
         // Exactly two admitted ABI slots: Gaussian5 and Gaussian17. Never
@@ -357,6 +359,9 @@ namespace GCANVAS_GL_PROFILE_NAMESPACE
                                   int radius, double sigma) override;
         void begin_effect_layer(float opacity, const LayerEffectStage* stages,
                                 std::size_t count) override;
+        bool select_local_effect_layer(float opacity, const LayerEffectStage* stages,
+                                       std::size_t count, LayerPixelRect source,
+                                       LayerPixelRect requested_output) const override;
         void begin_local_effect_layer(float opacity, const LayerEffectStage* stages,
                                       std::size_t count, LayerPixelRect source,
                                       LayerPixelRect requested_output) override;

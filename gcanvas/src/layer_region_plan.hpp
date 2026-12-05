@@ -150,6 +150,20 @@ constexpr bool plan_layer_regions(const LayerEffectPlan& effect, int width, int 
     return true;
 }
 
+// Selection precedes admission: a local tile must reduce both nominal
+// target pixels and work (including clears). A selected plan that cannot
+// be admitted fails; a budget failure never causes a second selection.
+constexpr bool local_region_reduces_work(const LayerRegionPlan& local,
+                                         const LayerEffectCost& effect) noexcept
+{
+    if (local.output.empty() || local.capture.empty()) return false;
+    std::size_t full_pixels = 0, full_work = 0;
+    if (!layer_rect_pixels(local.surface, full_pixels)) return false;
+    if (local.target_pixels >= full_pixels) return false;
+    return !checked_layer_product(full_pixels, effect.work_units, full_work) ||
+        local.work_pixels < full_work;
+}
+
 // The full-frame executor still allocates the whole target at each retained
 // depth and frame slot. Both native backends use this same checked physical
 // region arithmetic; no local estimate may discount the real retained pool.
