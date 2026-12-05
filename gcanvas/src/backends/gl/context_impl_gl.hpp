@@ -123,7 +123,8 @@ namespace GCANVAS_GL_PROFILE_NAMESPACE
 
        
         std::unique_ptr<ImageImplGl> dummy;
-        std::vector<ImageImplGl*> images;
+        // Non-owning sampler bindings for the recorded draw queue.
+        std::vector<ImageImplGl*> frame_images;
 
         //std::vector<vertex> rect_vertices = {{vec2(0)}, {vec2(1, 0)}, {vec2(0, 1)}, {vec2(1)}};
         std::vector<uint32_t> rect_indices = {0, 1, 2, 1, 3, 2};
@@ -144,8 +145,6 @@ namespace GCANVAS_GL_PROFILE_NAMESPACE
         ///std::vector<uniform_rect> uniforms = {};
         std::vector<uniform_rect> storage = {};
         int last_uniform_cnt = 0;
-
-        int texture_array_size = shader_texture_array_size;
 
         detail::GlHost _host;
         detail::GlPresentationMode _presentation;
@@ -333,7 +332,7 @@ namespace GCANVAS_GL_PROFILE_NAMESPACE
                                  const Transform& transform, bool tint);
         void draw_image_material(const draw_call_chain& command);
 #endif
-        int ensure_legacy_sampler(ImageImplGl& image);
+        int frame_sampler(ImageImplGl& image);
         void register_image(Image* image) override;
         void register_font(Font* font) override;
         void update_image(Image* image) override;

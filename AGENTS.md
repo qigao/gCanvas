@@ -10,7 +10,7 @@
 
 Manage both modules in a root `slate.json` with `"modules": ["gcanvas", "layout"]`. Define targets in each module's `module.json` and use module-local `include` entries for tests and examples. Use the `$slate` skill for manifest changes.
 
-Use Slate 0.1.22 and Ninja. For canvas builds, set the toolchain and vcpkg paths in `.env` using the example file. Restore the dependencies pinned in `vcpkg.json` with `slate exec restore-dependencies -- --triplet TRIPLET --host-triplet HOST_TRIPLET` using the target and host triplets. [Environment example](.env.example)
+Use Slate and Ninja. For canvas builds, set the toolchain and vcpkg paths in `.env` using the example file. Restore the dependencies pinned in `vcpkg.json` with `slate exec restore-dependencies -- --triplet TRIPLET --host-triplet HOST_TRIPLET` using the target and host triplets. [Environment example](.env.example)
 
 Run these from the root. Replace `PRESET` with a name from `slate.json`.
 

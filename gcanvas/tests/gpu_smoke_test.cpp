@@ -187,6 +187,39 @@ namespace
         return sample_pixel(pixels, backend, width, height, physical_x, physical_y);
     }
 
+    void verify_gl_sampler_lifetime(gcanvas::Context& canvas)
+    {
+        std::array<gcanvas::Image*, 12> images{};
+        std::array<std::array<std::uint8_t, 4>, 12> colors{};
+        for (std::size_t i = 0; i < images.size(); ++i)
+        {
+            colors[i] = {static_cast<std::uint8_t>(20 + 16 * i), 80, 200, 255};
+            images[i] = &canvas.create_image(1, 1, 4, colors[i].data(), colors[i].size());
+        }
+
+        for (int frame = 0; frame < 2; ++frame)
+        {
+            const auto index = [&](int slot) { return frame == 0 ? slot : 11 - slot; };
+            for (int slot = 0; slot < 10; ++slot)
+            {
+                canvas.draw_rounded_image(2.0f + 12.0f * (slot % 5), 2.0f + 12.0f * (slot / 5),
+                                          10.0f, 10.0f, *images[index(slot)], 1.0f);
+            }
+            canvas.draw_frame();
+            const auto pixels = canvas.read_pixels();
+            const int extent = static_cast<int>(std::lround(std::sqrt(pixels.size() / 4U)));
+            for (int slot = 0; slot < 10; ++slot)
+            {
+                const auto pixel = sample_logical_pixel(
+                    canvas, pixels, "opengl", extent, extent, 7.0f + 12.0f * (slot % 5),
+                    7.0f + 12.0f * (slot / 5));
+                if (pixel != colors[index(slot)])
+                    throw std::runtime_error("OpenGL sampled the wrong image after reusing slots");
+            }
+            canvas.present_frame();
+        }
+    }
+
     bool verify_zero_framebuffer_discards_commands(gcanvas::Window& window,
                                                    gcanvas::Context& canvas,
                                                    const std::string& backend, int width,
@@ -685,6 +718,8 @@ int main(int argc, char** argv)
         {
             auto coverage_window = gcanvas::Window::create(config);
             auto& coverage = coverage_window->create_context();
+            if (backend == "opengl")
+                verify_gl_sampler_lifetime(coverage);
             auto metrics = coverage.metrics();
             metrics.width /= 2;
             metrics.height /= 2;

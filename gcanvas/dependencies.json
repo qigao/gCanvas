@@ -1,23 +1,20 @@
 {
   "targets": {
     "gcanvas_freetype": {
-      "kind": "external",
       "when": { "config": ["release", "gpu", "vulkan", "svg", "gles", "shader", "shader-vulkan"] },
-      "package": { "provider": "vcpkg", "name": "freetype", "pc": "freetype2" },
+      "provider": { "root": "$vcpkg", "port": "freetype", "pc": "freetype2" },
       "variants": [{
         "when": { "os": ["linux", "macos"] },
-        "package": { "provider": "vcpkg", "name": "freetype", "pc": "freetype2", "static": true }
+        "provider": { "root": "$vcpkg", "port": "freetype", "pc": "freetype2", "static": true }
       }]
     },
     "gcanvas_stb": {
-      "kind": "external",
       "when": { "config": ["release", "gpu", "vulkan", "svg", "gles", "shader", "shader-vulkan"] },
-      "package": { "provider": "vcpkg", "name": "stb" }
+      "provider": { "root": "$vcpkg", "port": "stb" }
     },
     "gcanvas_glad": {
-      "kind": "external",
       "when": { "config": ["release", "gpu", "vulkan", "shader", "shader-vulkan"] },
-      "package": { "provider": "vcpkg", "name": "glad" },
+      "provider": { "root": "$vcpkg", "port": "glad" },
       "variants": [{
         "when": { "os": "linux" },
         "private": { "libs": ["dl"] }
@@ -40,43 +37,36 @@
       }]
     },
     "gcanvas_glfw_desktop": {
-      "kind": "external",
       "when": { "os": ["windows", "linux"], "config": ["release", "gpu", "vulkan", "shader", "shader-vulkan"] },
-      "package": { "provider": "vcpkg", "name": "glfw3" },
+      "provider": { "root": "$vcpkg", "port": "glfw3" },
       "variants": [{
         "when": { "os": "linux" },
         "private": { "libs": ["dl", "pthread", "m"] }
       }]
     },
     "gcanvas_plutosvg": {
-      "kind": "external",
       "when": { "config": "svg" },
-      "package": { "provider": "vcpkg", "name": "plutosvg", "static": true }
+      "provider": { "root": "$vcpkg", "port": "plutosvg", "static": true }
     },
     "gcanvas_shader_json": {
-      "kind": "external",
       "when": { "config": ["shader", "shader-vulkan", "shader-compiler"] },
-      "package": { "provider": "vcpkg", "name": "nlohmann-json" }
+      "provider": { "root": "$vcpkg", "port": "nlohmann-json" }
     },
     "gcanvas_shader_sha": {
-      "kind": "external",
       "when": { "config": ["shader", "shader-vulkan", "shader-compiler"] },
-      "package": { "provider": "vcpkg", "name": "picosha2" }
+      "provider": { "root": "$vcpkg", "port": "picosha2" }
     },
     "gcanvas_vulkan_headers": {
-      "kind": "external",
       "when": { "config": ["vulkan", "shader-vulkan"] },
-      "package": { "provider": "vcpkg", "name": "vulkan-headers" }
+      "provider": { "root": "$vcpkg", "port": "vulkan-headers" }
     },
     "gcanvas_vulkan_loader": {
-      "kind": "external",
       "when": { "config": ["vulkan", "shader-vulkan"] },
-      "package": { "provider": "vcpkg", "name": "vulkan-loader", "pc": "vulkan" }
+      "provider": { "root": "$vcpkg", "port": "vulkan-loader", "pc": "vulkan" }
     },
     "gcanvas_vma": {
-      "kind": "external",
       "when": { "config": ["vulkan", "shader-vulkan"] },
-      "package": { "provider": "vcpkg", "name": "vulkan-memory-allocator" },
+      "provider": { "root": "$vcpkg", "port": "vulkan-memory-allocator" },
       "public": { "requiredIncludeDirs": ["$vcpkg/include/vma"] }
     }
   }

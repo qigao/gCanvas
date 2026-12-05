@@ -1,16 +1,14 @@
 {
   "targets": {
     "gcanvas_salts_core": {
-      "kind": "external",
       "when": { "config": ["shader", "shader-vulkan", "shader-compiler"] },
-      "package": {
-        "provider": "salts",
-        "file": "$root/build/shader-sdk/salts-base-0.1.14/share/slate/salts/pkg.json"
+      "provider": {
+        "path": "$root/build/shader-sdk/salts-base-0.1.14/share/slate/salts/pkg.json"
       },
       "variants": [{
         "when": { "os": ["linux", "macos"], "config": "shader-compiler" },
-        "package": {
-          "file": "$root/build/shader-sdk/salts-base-0.1.14-${host:rid}/share/slate/salts/pkg.json"
+        "provider": {
+          "path": "$root/build/shader-sdk/salts-base-0.1.14-${host:rid}/share/slate/salts/pkg.json"
         }
       }]
     },

@@ -25,25 +25,21 @@ jobs:
             triplet: qigao-x64-windows-llvm-mingw
             preset: release-mingw
             slate: windows-x64
-            slate-sha256: 7d061c0fca4e1cf2d288aff0c3df3e416b15340d79884f1744af3665ece03e5d
           - runner: ubuntu-24.04
             profile: linux-clang-x64
             triplet: x64-linux
             preset: gpu
             slate: linux-x64
-            slate-sha256: 42c433be148db99e8ff4f887e0a48f6d921dc5b0a51fbe05ec91046d72f76d3c
           - runner: ubuntu-24.04-arm
             profile: linux-clang-arm64
             triplet: arm64-linux
             preset: gpu
             slate: linux-arm64
-            slate-sha256: 59198a34aa80f8d84e8cec3f060519b8a1638f27b644ab846e079e1072c8ba5f
           - runner: macos-15
             profile: macos-clang-arm64
             triplet: arm64-osx
             preset: release
             slate: macos-arm64
-            slate-sha256: d085c013a3135c58224e06eb6b1439fd46e73114d3fcc4898b8f806a5eea04c6
     defaults:
       run:
         shell: pwsh
@@ -52,7 +48,6 @@ jobs:
       SDK_TRIPLET: ${{ matrix.triplet }}
       SDK_PRESET: ${{ matrix.preset }}
       SLATE_PROFILE: ${{ matrix.slate }}
-      SLATE_SHA256: ${{ matrix.slate-sha256 }}
       VCPKG_MAX_CONCURRENCY: '2'
       CMAKE_BUILD_PARALLEL_LEVEL: '2'
 
@@ -121,20 +116,25 @@ jobs:
             build/vcpkg-downloads
           key: desktop-sdk-${{ matrix.profile }}-vcpkg-v0.1.9-${{ hashFiles('vcpkg.json') }}
 
-      - name: Install Slate 0.1.22
+      - name: Install the latest Slate release
         shell: bash
         run: |
           set -euo pipefail
-          bundle="slate-0.1.22-$SLATE_PROFILE"
+          tag=$(curl --fail --location --retry 3 --silent --show-error \
+            https://api.github.com/repos/qigao/slates-build/releases/latest \
+            | python -c 'import json, sys; print(json.load(sys.stdin)["tag_name"])')
+          bundle="slate-${tag#v}-$SLATE_PROFILE"
           archive="$bundle.tar.gz"
           if [[ "$RUNNER_OS" == Windows ]]; then archive="$bundle.zip"; fi
           cd "$RUNNER_TEMP"
           curl --fail --location --retry 3 --silent --show-error \
-            "https://github.com/qigao/slates-build/releases/download/v0.1.22/$archive" -o "$archive"
+            "https://github.com/qigao/slates-build/releases/download/$tag/$archive" -o "$archive"
+          curl --fail --location --retry 3 --silent --show-error \
+            "https://github.com/qigao/slates-build/releases/download/$tag/SHA256SUMS" -o slate-SHA256SUMS
           if [[ "$RUNNER_OS" == macOS ]]; then
-            printf '%s  %s\n' "$SLATE_SHA256" "$archive" | shasum -a 256 --check
+            grep -F "  $archive" slate-SHA256SUMS | shasum -a 256 --check
           else
-            printf '%s  %s\n' "$SLATE_SHA256" "$archive" | sha256sum --check
+            grep -F "  $archive" slate-SHA256SUMS | sha256sum --check
           fi
           if [[ "$RUNNER_OS" == Windows ]]; then
             python -m zipfile -e "$archive" .

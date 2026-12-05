@@ -21,7 +21,6 @@ namespace GCANVAS_GL_PROFILE_NAMESPACE
         ~ImageImplGl();
 
         GLuint _image;
-        int _sampler_index = -1;
         uint32_t _mipLevels = 1;
 
         GLenum _type;
