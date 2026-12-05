@@ -40,6 +40,10 @@
       "description": "Shader model and image material runtime",
       "dependencies": ["nlohmann-json", "picosha2"]
     },
+    "shader-compiler": {
+      "description": "Native offline shader asset compiler",
+      "dependencies": ["nlohmann-json", "picosha2", "spirv-cross", "spirv-tools"]
+    },
     "svg": {
       "description": "Optional PlutoSVG adapter",
       "dependencies": ["plutosvg"]
@@ -69,6 +73,10 @@
       "name": "libpng",
       "version": "1.6.59",
       "port-version": 0
-    }
+    },
+    { "name": "picosha2", "version": "1.0.1" },
+    { "name": "spirv-cross", "version": "1.4.309.0" },
+    { "name": "spirv-headers", "version": "1.4.309.0" },
+    { "name": "spirv-tools", "version": "1.4.309.0" }
   ]
 }

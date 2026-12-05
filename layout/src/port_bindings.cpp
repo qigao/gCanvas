@@ -2,7 +2,6 @@
 
 #include <algorithm>
 #include <cmath>
-#include <limits>
 #include <string>
 #include <utility>
 
@@ -80,7 +79,7 @@ NamedPortStatus bind_named_ports(const Layout& layout,
         default:
             return fail(NamedPortError::InvalidMeasurement, "named port needs explicit boundary side", i);
         }
-        if (!approx(fixed, measured_fixed, tol) || along < -tol || along > extent + tol)
+        if (!approx(fixed, measured_fixed, tol) || along < -tol || along - extent > tol)
             return fail(NamedPortError::InvalidMeasurement,
                         "named port measurement does not lie on the specified rectangle side", i);
         const double bounded = std::max(0.0, std::min(extent, along));
@@ -95,11 +94,9 @@ NamedPortStatus bind_named_ports(const Layout& layout,
         case Side::West: world = {n.x, n.y + n.height * fraction}; break;
         default: break;
         }
-        if (!coordinate(world.x) || !coordinate(world.y) ||
-            !approx(world.x, n.x + m.local_anchor.x, tol + 1e-12) ||
-            !approx(world.y, n.y + m.local_anchor.y, tol + 1e-12))
+        if (!coordinate(world.x) || !coordinate(world.y))
             return fail(NamedPortError::InvalidMeasurement,
-                        "measurement cannot be represented by a precise boundary port", i);
+                        "named port world anchor is outside supported geometry", i);
         candidate.ports.push_back({m.node, m.name, {m.node, m.side, fraction}, world});
     }
     std::sort(candidate.ports.begin(), candidate.ports.end(),

@@ -39,12 +39,12 @@
     },
     "gcanvas_shader_json": {
       "kind": "external",
-      "when": { "config": ["shader", "shader-vulkan"] },
+      "when": { "config": ["shader", "shader-vulkan", "shader-compiler"] },
       "package": { "provider": "vcpkg", "name": "nlohmann-json" }
     },
     "gcanvas_shader_sha": {
       "kind": "external",
-      "when": { "config": ["shader", "shader-vulkan"] },
+      "when": { "config": ["shader", "shader-vulkan", "shader-compiler"] },
       "package": { "provider": "vcpkg", "name": "picosha2" }
     },
     "gcanvas_vulkan_headers": {

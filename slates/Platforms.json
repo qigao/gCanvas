@@ -21,6 +21,15 @@
         }
       ]
     },
+    "windows-arm64": {
+      "os": "windows",
+      "arch": "arm64",
+      "toolchains": [{
+        "id": "llvm-mingw-arm64",
+        "vcpkgTriplet": "qigao-arm64-windows-llvm-mingw",
+        "vcpkgRoot": "${envPath:GCANVAS_VCPKG_INSTALLED_DIR}"
+      }]
+    },
     "linux-x64": {
       "os": "linux",
       "arch": "x64",
@@ -69,6 +78,19 @@
       "runtimeBins": [
         "${envPath:LLVM_MINGW_ROOT}/x86_64-w64-mingw32/bin/libc++.dll",
         "${envPath:LLVM_MINGW_ROOT}/x86_64-w64-mingw32/bin/libunwind.dll"
+      ]
+    },
+    "llvm-mingw-arm64": {
+      "driver": "llvm-mingw",
+      "hostOs": "windows",
+      "triple": "aarch64-w64-mingw32",
+      "cc": "${envPath:LLVM_MINGW_ROOT}/bin/aarch64-w64-mingw32-clang.exe",
+      "cxx": "${envPath:LLVM_MINGW_ROOT}/bin/aarch64-w64-mingw32-clang++.exe",
+      "ar": "${envPath:LLVM_MINGW_ROOT}/bin/llvm-ar.exe",
+      "ld": "${envPath:LLVM_MINGW_ROOT}/bin/aarch64-w64-mingw32-clang++.exe",
+      "runtimeBins": [
+        "${envPath:LLVM_MINGW_ROOT}/aarch64-w64-mingw32/bin/libc++.dll",
+        "${envPath:LLVM_MINGW_ROOT}/aarch64-w64-mingw32/bin/libunwind.dll"
       ]
     },
     "clang": {

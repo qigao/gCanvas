@@ -2,6 +2,7 @@
   "version": "0.0.1",
   "include": ["slates/Platforms.json"],
   "modules": ["gcanvas", "layout"],
+  "moduleFiles": ["tools/gcanvas-shaderc/module.json"],
   "env": [
     "GCANVAS_VCPKG_INSTALLED_DIR",
     "GCANVAS_VCPKG_ROOT",
@@ -22,8 +23,17 @@
     },
     "restore-shader-sdk": {
       "program": "python",
-      "args": ["$root/gcanvas/sdk/restore_shader_sdk.py", "$root/build/shader-sdk"],
-      "description": "Restore the SaltsBase SDK and CMeta sources for the Windows LLVM-MinGW shader build"
+      "args": ["$root/gcanvas/sdk/restore_shader_sdk.py", "$root/build/shader-sdk", "--host", "${host:rid}"],
+      "description": "Restore the SaltsBase SDK and CMeta sources for native shader builds"
+    },
+    "restore-slang": {
+      "program": "python",
+      "args": [
+        "$root/tools/gcanvas-shaderc/restore_slang.py",
+        "--sdk", "$root/build/host-slang/${host:rid}",
+        "--archives", "$root/build/host-tool-archives"
+      ],
+      "description": "Restore the pinned Slang compiler for the selected native host profile"
     }
   },
   "presets": {
@@ -56,6 +66,8 @@
       "toolchain": "llvm-mingw-shader-x64"
     },
     "shader-vulkan-mingw": { "inherits": "shader-mingw", "config": "shader-vulkan" },
+    "shader-compiler": { "inherits": "release", "config": "shader-compiler" },
+    "shader-compiler-mingw": { "inherits": "shader-mingw", "config": "shader-compiler" },
     "gpu": { "inherits": "release", "config": "gpu" },
     "vulkan": { "inherits": "release", "config": "vulkan" },
     "svg": { "inherits": "release", "config": "svg" },

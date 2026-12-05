@@ -1,0 +1,133 @@
+{
+  "targets": {
+    "gcanvas_shader_hash": {
+      "kind": "static",
+      "when": { "config": "shader-compiler", "native": true },
+      "sources": { "files": ["content_hash.cpp"] },
+      "private": { "deps": ["gcanvas_shader_sha", "gcanvas_salts_core"] },
+      "options": { "optimization": "speed" }
+    },
+    "gcanvas-shaderc": {
+      "kind": "executable",
+      "when": { "config": "shader-compiler", "native": true },
+      "sources": { "files": ["main.cpp", "native_schema.cpp", "spirv_backend.cpp"] },
+      "private": {
+        "includeDirs": ["$builddir/generated/gcanvas-shaderc"],
+        "requiredIncludeDirs": ["$vcpkg/include"],
+        "deps": ["gcanvas_shader_model", "gcanvas_shader_hash", "gcanvas_shader_json"],
+        "libs": [
+          "$vcpkg/lib/libspirv-cross-glsl.a",
+          "$vcpkg/lib/libspirv-cross-core.a",
+          "$vcpkg/lib/libSPIRV-Tools.a"
+        ]
+      },
+      "preTasks": [{
+        "name": "record-native-toolchain",
+        "program": "python",
+        "inputs": [
+          "record_native_toolchain.py",
+          "restore_slang.py",
+          "$vcpkg/include/picosha2.h",
+          "$vcpkg/share/picosha2/vcpkg.spdx.json",
+          "$vcpkg/share/spirv-cross/vcpkg.spdx.json",
+          "$vcpkg/share/spirv-tools/vcpkg.spdx.json"
+        ],
+        "outputs": ["$builddir/generated/gcanvas-shaderc/build_identity.hpp"],
+        "args": [
+          "-B", "$root/tools/gcanvas-shaderc/record_native_toolchain.py",
+          "$vcpkg", "$builddir/generated/gcanvas-shaderc/build_identity.hpp"
+        ]
+      }],
+      "install": {
+        "assets": [{ "from": "restore_slang.py", "to": "share/gcanvas/shaderc" }]
+      }
+    },
+    "gcanvas_shader_assets": {
+      "kind": "header_only",
+      "when": { "config": "shader-compiler", "native": true },
+      "preTasks": [
+        {
+          "name": "compile-color-matrix",
+          "tool": "gcanvas-shaderc",
+          "inputs": [
+            "$root/gcanvas/shaders/materials/color_matrix.shader.json",
+            "$root/gcanvas/shaders/materials/color_matrix.slang",
+            "$root/build/host-slang/${host:rid}/bin/slangc${host:exe}",
+            "$root/build/host-slang/${host:rid}/toolchain-lock.json"
+          ],
+          "outputs": [
+            "$builddir/gcanvas-shaders/color_matrix/manifest.json",
+            "$builddir/gcanvas-shaders/color_matrix/parameters.hpp"
+          ],
+          "args": [
+            "--asset", "$root/gcanvas/shaders/materials/color_matrix.shader.json",
+            "--slangc", "$root/build/host-slang/${host:rid}/bin/slangc${host:exe}",
+            "--toolchain-lock", "$root/build/host-slang/${host:rid}/toolchain-lock.json",
+            "--output", "$builddir/gcanvas-shaders/color_matrix",
+            "--depfile", "$builddir/gcanvas-shaders/color_matrix/asset.d"
+          ]
+        },
+        {
+          "name": "compile-default-image",
+          "tool": "gcanvas-shaderc",
+          "inputs": [
+            "$root/gcanvas/shaders/materials/default_image.shader.json",
+            "$root/gcanvas/shaders/materials/default_image.slang",
+            "$root/build/host-slang/${host:rid}/bin/slangc${host:exe}",
+            "$root/build/host-slang/${host:rid}/toolchain-lock.json"
+          ],
+          "outputs": [
+            "$builddir/gcanvas-shaders/default_image/manifest.json",
+            "$builddir/gcanvas-shaders/default_image/parameters.hpp"
+          ],
+          "args": [
+            "--asset", "$root/gcanvas/shaders/materials/default_image.shader.json",
+            "--slangc", "$root/build/host-slang/${host:rid}/bin/slangc${host:exe}",
+            "--toolchain-lock", "$root/build/host-slang/${host:rid}/toolchain-lock.json",
+            "--output", "$builddir/gcanvas-shaders/default_image",
+            "--depfile", "$builddir/gcanvas-shaders/default_image/asset.d"
+          ]
+        },
+        {
+          "name": "compile-image-vertex",
+          "tool": "gcanvas-shaderc",
+          "inputs": [
+            "$root/gcanvas/shaders/renderer/image_vertex.slang",
+            "$root/build/host-slang/${host:rid}/bin/slangc${host:exe}",
+            "$root/build/host-slang/${host:rid}/toolchain-lock.json"
+          ],
+          "outputs": ["$builddir/gcanvas-shaders/renderer_image/manifest.json"],
+          "args": [
+            "--renderer-image-vertex", "$root/gcanvas/shaders/renderer/image_vertex.slang",
+            "--slangc", "$root/build/host-slang/${host:rid}/bin/slangc${host:exe}",
+            "--toolchain-lock", "$root/build/host-slang/${host:rid}/toolchain-lock.json",
+            "--output", "$builddir/gcanvas-shaders/renderer_image",
+            "--depfile", "$builddir/gcanvas-shaders/renderer_image/asset.d"
+          ]
+        }
+      ]
+    },
+    "gcanvas_shader_compiler_test": {
+      "kind": "header_only",
+      "when": { "config": "shader-compiler", "native": true },
+      "testOnly": true,
+      "runtimeDeps": ["gcanvas_shader_assets"],
+      "test": {
+        "program": "python",
+        "args": [
+          "-B", "$root/tools/gcanvas-shaderc/tests/compiler_test.py",
+          "--compiler", "${artifact:gcanvas-shaderc}",
+          "--slangc", "$root/build/host-slang/${host:rid}/bin/slangc${host:exe}",
+          "--toolchain-lock", "$root/build/host-slang/${host:rid}/toolchain-lock.json",
+          "--asset", "$root/gcanvas/shaders/materials/color_matrix.shader.json",
+          "--renderer-image-vertex", "$root/gcanvas/shaders/renderer/image_vertex.slang",
+          "--builtin-assets", "$builddir/gcanvas-shaders",
+          "--gcanvas-root", "$root/gcanvas",
+          "--work", "$builddir/gcanvas-shader-compiler-test"
+        ],
+        "timeout": 180,
+        "labels": ["shader", "native", "compiler"]
+      }
+    }
+  }
+}

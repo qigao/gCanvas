@@ -1,0 +1,21 @@
+name: Repository checks
+
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  contracts:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python -B tools/check_repository.py
+      - run: python -B -m unittest discover -s gcanvas/sdk/tests
+      - name: Verify measured named-port geometry
+        run: |
+          c++ -std=c++17 -O2 -Ilayout/include layout/src/port_bindings.cpp \
+            layout/tests/port_bindings_test.cpp -o "$RUNNER_TEMP/port_bindings_test"
+          "$RUNNER_TEMP/port_bindings_test"

@@ -56,6 +56,33 @@ int main() {
                     "canonical ordering independent of input order");
         }
 
+        Layout large;
+        constexpr double along = 0x1p30;
+        constexpr double width = 49.0 * along;
+        large.nodes = {{0.0, 9e10, width, 40.0}};
+        std::vector<MeasuredNamedPort> large_input{{0, "north", Side::North, {along, 0.0}}};
+        require(static_cast<bool>(bind_named_ports(large, large_input, bound)),
+                "exact local measurement survives world anchor rounding");
+        const auto* north = find_named_port(bound, 0, "north");
+        require(north && north->port.side == Side::North && north->port.offset == along / width,
+                "large port preserves its explicit side and offset");
+        require(north->world_anchor.x == width * north->port.offset &&
+                north->world_anchor.y == large.nodes[0].y,
+                "large port uses the router's anchor formula");
+        large_input.front().local_anchor.y = 2.0 * NamedPortOptions{}.boundary_tolerance;
+        require(bind_named_ports(large, large_input, bound).error == NamedPortError::InvalidMeasurement,
+                "large world coordinates preserve strict local boundary tolerance");
+        require(bound.ports.empty(), "failed large-coordinate binding clears output");
+
+        constexpr double extent = 0x1p34;
+        large.nodes.front().width = extent;
+        const double beyond = std::nextafter(extent, std::numeric_limits<double>::infinity());
+        NamedPortOptions rounded_limit;
+        rounded_limit.boundary_tolerance = (beyond - extent) * 0.75;
+        large_input.front().local_anchor = {beyond, 0.0};
+        require(bind_named_ports(large, large_input, bound, rounded_limit).error == NamedPortError::InvalidMeasurement,
+                "rounded endpoint addition cannot widen local tolerance");
+
         auto bad = input;
         bad.push_back(input.front());
         require(bind_named_ports(l, bad, bound).error == NamedPortError::DuplicateName,

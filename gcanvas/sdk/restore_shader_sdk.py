@@ -1,26 +1,31 @@
-"""Restore the pinned inputs for the Windows LLVM-MinGW shader build."""
+"""Restore the pinned inputs for the native shader build."""
 
+import argparse
 import hashlib
 import json
 from pathlib import Path
 import subprocess
-import sys
 import tarfile
 from tempfile import TemporaryDirectory
 
 
 SALTS_BASE_VERSION = "0.1.14"
-SALTS_BASE_ARCHIVE = f"salts-base-{SALTS_BASE_VERSION}-windows-llvm-mingw-x64.tar"
-SALTS_BASE_SHA256 = "534100bbe0c53bdbb1a35edf98a62f1848969d2c669ba7b5c3068a564b0ee3a0"
+SALTS_BASE_PROFILES = {
+    "windows-x64": ("windows-llvm-mingw-x64", "534100bbe0c53bdbb1a35edf98a62f1848969d2c669ba7b5c3068a564b0ee3a0"),
+    "linux-x64": ("linux-clang-x64", "f34f669a24c76b7e417202d9ff307fc2bb3a52fcef8ef3fd62e128797599b82b"),
+    "macos-arm64": ("macos-clang-arm64", "0fba02ef87e34e06b7b5bf64eaf45aeae3223a36d3ff7d6d24707f62d9f19e99"),
+}
 CMETA_VERSION = "0.1.13"
 CMETA_COMMIT = "6ff225143afee9beb66270c0dcf7992cbf895a5d"
 
 
-def restore_base(root):
-    destination = root / f"salts-base-{SALTS_BASE_VERSION}"
+def restore_base(root, host):
+    profile, digest = SALTS_BASE_PROFILES[host]
+    directory = f"salts-base-{SALTS_BASE_VERSION}"
+    destination = root / (directory if host == "windows-x64" else f"{directory}-{host}")
     if not destination.exists():
         with TemporaryDirectory(dir=root) as temporary:
-            archive = Path(temporary) / SALTS_BASE_ARCHIVE
+            archive = Path(temporary) / f"{directory}-{profile}.tar"
             url = f"https://github.com/qigao/salts-base/releases/download/v{SALTS_BASE_VERSION}/{archive.name}"
             subprocess.run(
                 ["curl", "--fail", "--location", "--silent", "--show-error", "--retry", "2",
@@ -28,7 +33,7 @@ def restore_base(root):
                 check=True,
             )
             with archive.open("rb") as stream:
-                if hashlib.file_digest(stream, "sha256").hexdigest() != SALTS_BASE_SHA256:
+                if hashlib.file_digest(stream, "sha256").hexdigest() != digest:
                     raise SystemExit("SaltsBase SDK checksum mismatch")
             extracted = Path(temporary) / "sdk"
             with tarfile.open(archive) as stream:
@@ -73,8 +78,12 @@ def restore_cmeta(root):
 
 
 if __name__ == "__main__":
-    output = Path(sys.argv[1]).resolve()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("output", type=Path)
+    parser.add_argument("--host", choices=SALTS_BASE_PROFILES, default="windows-x64")
+    args = parser.parse_args()
+    output = args.output.resolve()
     output.mkdir(parents=True, exist_ok=True)
-    restore_base(output)
+    restore_base(output, args.host)
     restore_cmeta(output)
     print(f"SaltsBase {SALTS_BASE_VERSION} and CMeta {CMETA_VERSION} are ready in {output}")
