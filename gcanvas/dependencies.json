@@ -25,11 +25,16 @@
     },
     "gcanvas_glfw": {
       "kind": "external",
-      "when": { "os": ["windows", "linux"], "config": ["release", "gpu", "vulkan", "shader", "shader-vulkan"] },
+      "when": { "os": ["windows", "linux", "macos"], "config": ["release", "gpu", "vulkan", "shader", "shader-vulkan"] },
       "package": { "provider": "vcpkg", "name": "glfw3" },
       "variants": [{
         "when": { "os": "linux" },
         "private": { "libs": ["dl", "pthread", "m"] }
+      }, {
+        "when": { "os": "macos" },
+        "private": {
+          "linkFlags": ["-Wl,-framework,Cocoa", "-Wl,-framework,IOKit", "-Wl,-framework,CoreFoundation"]
+        }
       }]
     },
     "gcanvas_plutosvg": {

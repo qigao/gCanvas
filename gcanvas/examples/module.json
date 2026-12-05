@@ -2,7 +2,7 @@
   "targets": {
     "gcanvas_showcase": {
       "kind": "executable",
-      "when": { "os": ["windows", "linux"], "config": ["release", "gpu", "vulkan", "shader", "shader-vulkan"] },
+      "when": { "os": ["windows", "linux", "macos"], "config": ["release", "gpu", "vulkan", "shader", "shader-vulkan"] },
       "sources": { "files": ["showcase.cpp"] },
       "private": { "deps": ["gcanvas_window"] }
     },
@@ -19,7 +19,7 @@
     "gcanvas_showcase_vulkan": {
       "kind": "header_only",
       "testOnly": true,
-      "when": { "os": ["windows", "linux"], "config": ["vulkan", "shader-vulkan"] },
+      "when": { "os": ["windows", "linux", "macos"], "config": ["vulkan", "shader-vulkan"] },
       "test": {
         "program": "${artifact:gcanvas_showcase}",
         "args": ["vulkan", "--smoke"],

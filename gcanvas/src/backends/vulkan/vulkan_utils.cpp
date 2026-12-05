@@ -28,17 +28,31 @@ namespace gcanvas::vku
             }
         }
 
-        bool supports_swapchain(VkPhysicalDevice device)
+        bool has_extension(const std::vector<VkExtensionProperties>& extensions, const char* name)
         {
-            std::uint32_t count = 0;
-            err_check(vkEnumerateDeviceExtensionProperties(device, nullptr, &count, nullptr));
-            std::vector<VkExtensionProperties> extensions(count);
-            err_check(vkEnumerateDeviceExtensionProperties(device, nullptr, &count,
-                                                            extensions.data()));
-            return std::any_of(extensions.begin(), extensions.end(), [](const auto& extension) {
-                return std::strcmp(extension.extensionName, VK_KHR_SWAPCHAIN_EXTENSION_NAME) == 0;
+            return std::any_of(extensions.begin(), extensions.end(), [name](const auto& extension) {
+                return std::strcmp(extension.extensionName, name) == 0;
             });
         }
+    }
+
+    bool supports_instance_extension(const char* name)
+    {
+        std::uint32_t count = 0;
+        err_check(vkEnumerateInstanceExtensionProperties(nullptr, &count, nullptr));
+        std::vector<VkExtensionProperties> extensions(count);
+        err_check(vkEnumerateInstanceExtensionProperties(nullptr, &count, extensions.data()));
+        return has_extension(extensions, name);
+    }
+
+    bool supports_device_extension(VkPhysicalDevice device, const char* name)
+    {
+        std::uint32_t count = 0;
+        err_check(vkEnumerateDeviceExtensionProperties(device, nullptr, &count, nullptr));
+        std::vector<VkExtensionProperties> extensions(count);
+        err_check(
+            vkEnumerateDeviceExtensionProperties(device, nullptr, &count, extensions.data()));
+        return has_extension(extensions, name);
     }
 
     void err(std::string message)
@@ -127,7 +141,7 @@ namespace gcanvas::vku
             VkPhysicalDeviceFeatures features{};
             vkGetPhysicalDeviceFeatures(physicalDevices[d], &features);
             if (features.shaderSampledImageArrayDynamicIndexing != VK_TRUE ||
-                !supports_swapchain(physicalDevices[d]))
+                !supports_device_extension(physicalDevices[d], VK_KHR_SWAPCHAIN_EXTENSION_NAME))
                 continue;
 
             uint32_t queueFamilyPropertyCount = 0;

@@ -50,7 +50,12 @@
     },
     "vulkan": {
       "description": "Optional Vulkan renderer",
-      "dependencies": ["vulkan-headers", "vulkan-loader", "vulkan-memory-allocator"]
+      "dependencies": [
+        "vulkan-headers",
+        "vulkan-loader",
+        "vulkan-memory-allocator",
+        { "name": "vulkan-loader", "features": ["xlib", "xcb"], "platform": "linux" }
+      ]
     }
   },
   "overrides": [

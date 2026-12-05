@@ -25,6 +25,8 @@ namespace gcanvas::vku
     void print_selected_device();
 
     void err_check(const VkResult& result);
+    bool supports_instance_extension(const char* name);
+    bool supports_device_extension(VkPhysicalDevice device, const char* name);
     std::string device_type(const VkPhysicalDeviceType& deviceType);
 
     /* --------------- GENERATOR --------------- */

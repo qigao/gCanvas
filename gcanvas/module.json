@@ -98,7 +98,7 @@
     },
     "gcanvas_window": {
       "kind": "static",
-      "when": { "os": ["windows", "linux"], "config": ["release", "gpu", "vulkan", "shader", "shader-vulkan"] },
+      "when": { "os": ["windows", "linux", "macos"], "config": ["release", "gpu", "vulkan", "shader", "shader-vulkan"] },
       "sources": { "files": ["src/event.cpp", "src/window_impl.cpp"] },
       "public": { "deps": ["gcanvas_core", "gcanvas_opengl"] },
       "private": {
@@ -111,6 +111,14 @@
           "when": { "os": "windows" },
           "sources": { "files": ["src/ime_win32.cpp"] },
           "private": { "libs": ["user32", "imm32", "comctl32"] }
+        },
+        {
+          "when": { "os": "macos" },
+          "sources": { "files": ["src/window_cocoa.cpp"] },
+          "private": {
+            "flags": ["-x", "objective-c++", "-fobjc-arc"],
+            "linkFlags": ["-Wl,-framework,AppKit"]
+          }
         },
         {
           "when": { "os": "linux" },
@@ -133,7 +141,7 @@
           "public": { "deps": ["gcanvas_opengl"] }
         },
         {
-          "when": { "os": ["windows", "linux"], "config": ["release", "gpu", "vulkan", "shader", "shader-vulkan"] },
+          "when": { "os": ["windows", "linux", "macos"], "config": ["release", "gpu", "vulkan", "shader", "shader-vulkan"] },
           "public": { "deps": ["gcanvas_window"] }
         },
         {

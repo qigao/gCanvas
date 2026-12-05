@@ -38,6 +38,7 @@ namespace gcanvas
          * draw_frame(), before changing this object, and before destroying the context. Context
          * creation, image/font uploads, and first use of an image on a legacy rounded/path draw may
          * submit work or wait on queue; the host must externally synchronize all access to it.
+         * Devices using VK_KHR_portability_subset must enable imageViewFormatSwizzle for R8 views.
          * With the image Shader/Material runtime enabled, api_version must explicitly be >= 1.1.
          */
         struct ExternalTarget

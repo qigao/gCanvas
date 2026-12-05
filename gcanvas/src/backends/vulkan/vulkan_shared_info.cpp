@@ -1,3 +1,6 @@
+#ifndef VK_ENABLE_BETA_EXTENSIONS
+#define VK_ENABLE_BETA_EXTENSIONS
+#endif
 #include "vulkan_shared_info.hpp"
 
 #include <cstring>
@@ -179,6 +182,18 @@ namespace gcanvas
 
         // --------------- Get Required Instance Extensions ---------------
 
+        constexpr auto portability = VK_KHR_PORTABILITY_ENUMERATION_EXTENSION_NAME;
+        bool enumerate_portability =
+            std::find(enabled_extensions_.begin(), enabled_extensions_.end(), portability) !=
+            enabled_extensions_.end();
+#ifdef __APPLE__
+        if (!enumerate_portability && vku::supports_instance_extension(portability))
+        {
+            enabled_extensions_.emplace_back(portability);
+            enumerate_portability = true;
+        }
+#endif
+
 #if defined(GCANVAS_ENABLE_VULKAN_VALIDATION)
         if (std::find(enabled_extensions_.begin(), enabled_extensions_.end(),
                       VK_EXT_DEBUG_UTILS_EXTENSION_NAME) == enabled_extensions_.end())
@@ -225,7 +240,8 @@ namespace gcanvas
         VkInstanceCreateInfo instanceCreateInfo{};
         instanceCreateInfo.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO;
         instanceCreateInfo.pNext = nullptr;
-        instanceCreateInfo.flags = 0;
+        instanceCreateInfo.flags =
+            enumerate_portability ? VK_INSTANCE_CREATE_ENUMERATE_PORTABILITY_BIT_KHR : 0;
         instanceCreateInfo.pApplicationInfo = &applicationInfo;
         instanceCreateInfo.enabledLayerCount = (uint32_t)validationLayers.size();
         instanceCreateInfo.ppEnabledLayerNames = validationLayers.data();
@@ -288,11 +304,32 @@ namespace gcanvas
         VkPhysicalDeviceFeatures physicalDeviceFeatures{};
         physicalDeviceFeatures.shaderSampledImageArrayDynamicIndexing = VK_TRUE;
 
-        const std::vector<const char*> deviceExtensions = {VK_KHR_SWAPCHAIN_EXTENSION_NAME};
-
         VkDeviceCreateInfo deviceCreateInfo{};
         deviceCreateInfo.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO;
-        deviceCreateInfo.pNext = nullptr;
+
+        std::vector<const char*> deviceExtensions = {VK_KHR_SWAPCHAIN_EXTENSION_NAME};
+        VkPhysicalDevicePortabilitySubsetFeaturesKHR portabilityFeatures{};
+        portabilityFeatures.sType =
+            VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PORTABILITY_SUBSET_FEATURES_KHR;
+        if (vku::supports_device_extension(bestPhysicalDevice,
+                                           VK_KHR_PORTABILITY_SUBSET_EXTENSION_NAME))
+        {
+            auto supportedPortabilityFeatures = portabilityFeatures;
+            VkPhysicalDeviceFeatures2 supportedFeatures{};
+            supportedFeatures.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
+            supportedFeatures.pNext = &supportedPortabilityFeatures;
+            vkGetPhysicalDeviceFeatures2(bestPhysicalDevice, &supportedFeatures);
+            // Glyph atlases and single-channel images use swizzled R8 views.
+            if (!supportedPortabilityFeatures.imageViewFormatSwizzle)
+            {
+                throw std::runtime_error(
+                    "Selected Vulkan portability device does not support image view swizzling");
+            }
+            portabilityFeatures.imageViewFormatSwizzle = VK_TRUE;
+            deviceCreateInfo.pNext = &portabilityFeatures;
+            deviceExtensions.push_back(VK_KHR_PORTABILITY_SUBSET_EXTENSION_NAME);
+        }
+
         deviceCreateInfo.flags = 0;
         deviceCreateInfo.queueCreateInfoCount = 1;
         deviceCreateInfo.pQueueCreateInfos = &deviceQueueCreateInfo;

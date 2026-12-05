@@ -1057,6 +1057,9 @@ namespace gcanvas
 #endif
         if (window_count == 0)
         {
+#ifdef GCANVAS_HAS_VULKAN
+            glfwInitVulkanLoader(vkGetInstanceProcAddr);
+#endif
             if (!glfwInit())
             {
                 throw std::runtime_error("Failed to initialize GLFW");

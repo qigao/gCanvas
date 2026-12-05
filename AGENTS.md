@@ -2,22 +2,23 @@
 
 ## Project Structure
 
-This repository brings together NanoGUI's former `shared/gcanvas/` and `shared/layout/` modules.
-
-- `gcanvas/` is the 2D canvas library for OpenGL, OpenGL ES, and Vulkan. Within it, `include/gcanvas/` holds public headers, `src/` holds implementations, `shaders/` and `src/shaders/` hold shader assets, and `tests/` and `examples/` hold regressions and the showcase.
+- `gcanvas/` implements OpenGL, OpenGL ES, and Vulkan, with MoltenVK on macOS. Public headers are in `include/gcanvas/`, implementations and shaders are in `src/` and `shaders/`, and tests and examples have their own directories.
 - `layout/` provides renderer-independent graph placement, routing, and optimization. Its public headers are in `include/graphlayout/`, with implementations in `src/`, tests in `tests/`, and benchmarks in `benchmarks/`.
+- `tools/gcanvas-shaderc/` contains the offline shader compiler and the `gcanvas_shader_assets` generation target. Slate registers it through `moduleFiles`.
 
 ## Build and Development
 
 Manage both modules in a root `slate.json` with `"modules": ["gcanvas", "layout"]`. Define targets in each module's `module.json` and use module-local `include` entries for tests and examples. Use the `$slate` skill for manifest changes.
 
-Run these from the root. Replace `PRESET` with a configured preset name.
+Use Slate 0.1.22 and Ninja. For canvas builds, set the toolchain and vcpkg paths in `.env` using the example file. Restore the dependencies pinned in `vcpkg.json` with `slate exec restore-dependencies -- --triplet TRIPLET --host-triplet HOST_TRIPLET` using the target and host triplets. [Environment example](.env.example)
+
+Run these from the root. Replace `PRESET` with a name from `slate.json`.
 
 - `slate build --preset PRESET` builds the selected configuration with Ninja.
 - `slate run --preset PRESET --target gcanvas_showcase -- opengl` runs the showcase with a preset that enables desktop OpenGL and window support.
 - `slate test --preset PRESET --list` lists registered tests. Drop `--list` to run them.
 
-Build the standalone layout libraries with `slate build --preset layout`. The root `vcpkg.json` pins the canvas dependencies. CMake supports the additional canvas platforms and SDK builds. [gCanvas build instructions](gcanvas/README.md#build)
+Build the standalone layout libraries with `slate build --preset layout`. The native SDK workflow builds with Slate and verifies the relocated SDK with CMake. [Native SDK workflow](.github/workflows/native-sdk.yml)
 
 ## Coding Style
 
@@ -25,7 +26,7 @@ Use C++17, four-space indentation, and snake_case for functions and filenames. F
 
 ## Testing
 
-Extend the standalone test executables, following names such as `layered_test.cpp`. Cover deterministic geometry and invalid inputs for layout. Run contract and pixel checks on OpenGL and Vulkan for shared rendering changes.
+Extend the standalone test executables, following names such as `layered_test.cpp`. Cover deterministic geometry and invalid inputs for layout. Restore `--x-feature=vulkan` for renderer tests. Use `slate test --preset vulkan --label gcanvas` on Windows and Linux for the contract and both pixel suites. On macOS, install MoltenVK and run `slate test --preset vulkan --label vulkan`. Set `VK_DRIVER_FILES` to the MoltenVK driver manifest if needed.
 
 ## Commits and Pull Requests
 
