@@ -120,9 +120,11 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          tag=$(curl --fail --location --retry 3 --silent --show-error \
-            https://api.github.com/repos/qigao/slates-build/releases/latest \
-            | python -c 'import json, sys; print(json.load(sys.stdin)["tag_name"])')
+          page=$(curl --fail --location --retry 3 --silent --show-error \
+            --output /dev/null --write-out '%{url_effective}' \
+            https://github.com/qigao/slates-build/releases/latest)
+          tag=${page##*/}
+          [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
           bundle="slate-${tag#v}-$SLATE_PROFILE"
           archive="$bundle.tar.gz"
           if [[ "$RUNNER_OS" == Windows ]]; then archive="$bundle.zip"; fi
