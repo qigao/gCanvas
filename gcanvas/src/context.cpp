@@ -512,6 +512,110 @@ namespace gcanvas
         draw_tessellated_path(path, paint, line_width, transform);
     }
 
+    std::size_t Context::available_path_mesh_quads() const
+    {
+        return _resource_limits.max_path_mesh_quads;
+    }
+
+    detail::PathGeometry Context::prepare_path_geometry(
+        const Path& path, const Paint& paint, float line_width, const Transform& transform,
+        std::size_t maximum_quads) const
+    {
+        validate_transform(transform);
+        const Transform device_transform =
+            Transform::scaling(_metrics.scale_x * _metrics.dpi_scale,
+                               _metrics.scale_y * _metrics.dpi_scale) *
+            Transform::translation(_metrics.offset_x, _metrics.offset_y) * transform;
+        return detail::tessellate_path(path, paint, device_transform, line_width,
+                                      maximum_quads, _resource_limits.path_paint_texture_size);
+    }
+
+    void Context::draw_tessellated_path(const Path& path, const Paint& paint,
+                                       float line_width, const Transform& transform)
+    {
+        const auto geometry = prepare_path_geometry(path, paint, line_width, transform,
+                                                     available_path_mesh_quads());
+        if (!geometry.mask_quads.empty())
+            submit_path_geometry(geometry);
+    }
+
+    void Context::submit_path_geometry(const detail::PathGeometry&)
+    {
+        throw std::logic_error("gCanvas backend does not support prepared paths");
+    }
+
+    std::size_t Context::prepared_path_quad_budget() const
+    {
+        return available_path_mesh_quads();
+    }
+
+    Context::PreparedPath Context::prepare_path(const Path& path, const Paint& paint,
+                                                float line_width, const Transform& transform,
+                                                std::size_t& remaining_quads) const
+    {
+        if (!std::isfinite(line_width) || line_width < 0.0f)
+            throw std::invalid_argument("gCanvas path line width must be finite and non-negative");
+        if (_width <= 0 || _height <= 0 || _width > 32768 || _height > 32768)
+            throw std::logic_error("Prepared path requires an admitted physical surface");
+        if (paint.type() == Paint::Type::ImagePattern)
+            throw std::invalid_argument("Prepared path requires an immutable solid or gradient paint");
+        PreparedPath result;
+        result.owner_ = this;
+        result.metrics_ = _metrics;
+        result.surface_width_ = _width;
+        result.surface_height_ = _height;
+        if (path.empty() || paint.type() == Paint::Type::None) return result;
+        if (remaining_quads <= 1U)
+            throw std::length_error("Prepared path frame quad budget exhausted");
+        auto geometry = prepare_path_geometry(path, paint, line_width, transform,
+            (std::min)(available_path_mesh_quads(),remaining_quads-1U));
+        if (geometry.mask_quads.empty()) return result;
+        // Charge the retained vector allocation, not only live vertices.
+        // Gradient stops and transient parsing/flattening keep their existing
+        // independent per-path limits.
+        if (geometry.mask_quads.capacity() >= remaining_quads)
+            throw std::length_error("Prepared path frame quad budget exhausted");
+        const std::size_t charge = geometry.mask_quads.capacity()+1U;
+
+        // Stencil coverage bounds the actual paint contribution, including
+        // the emitted round joins/caps and tessellated cubic/arc contours.
+        // Normalize through the same binary32 expression as path_uniform,
+        // then outward-round and guard two physical pixels at root extent.
+        const auto project = [](float edge,int extent) {
+            const float ndc = edge / static_cast<float>(extent) * 2.0f - 1.0f;
+            return (static_cast<double>(ndc)+1.0)*extent*0.5;
+        };
+        const auto lower = [&](float edge,int extent) {
+            return static_cast<int>(std::clamp(std::floor(project(edge,extent))-2.0,
+                                              0.0,static_cast<double>(extent)));
+        };
+        const auto upper = [&](float edge,int extent) {
+            return static_cast<int>(std::clamp(std::ceil(project(edge,extent))+2.0,
+                                              0.0,static_cast<double>(extent)));
+        };
+        result.bounds_ = {lower(geometry.mask_minimum.x,_width),
+                          lower(geometry.mask_minimum.y,_height),
+                          upper(geometry.mask_maximum.x,_width),
+                          upper(geometry.mask_maximum.y,_height)};
+        result.geometry_ = std::make_shared<const detail::PathGeometry>(std::move(geometry));
+        remaining_quads -= charge;
+        return result;
+    }
+
+    void Context::submit_prepared_path(const PreparedPath& prepared)
+    {
+        const auto& m = prepared.metrics_;
+        if (prepared.owner_ != this || prepared.surface_width_ != _width ||
+            prepared.surface_height_ != _height ||
+            m.width != _metrics.width || m.height != _metrics.height ||
+            m.scale_x != _metrics.scale_x || m.scale_y != _metrics.scale_y ||
+            m.offset_x != _metrics.offset_x || m.offset_y != _metrics.offset_y ||
+            m.dpi_scale != _metrics.dpi_scale)
+            throw std::logic_error("Prepared path owner or physical projection changed");
+        if (prepared.geometry_)
+            submit_path_geometry(*prepared.geometry_);
+    }
+
     void Context::draw_path_blur(const Path& path, const Paint& paint, float line_width,
                                  float blur_radius, const Transform& transform)
     {

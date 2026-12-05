@@ -408,8 +408,7 @@ namespace GCANVAS_GL_PROFILE_NAMESPACE
         void register_font(Font* font) override;
         void update_image(Image* image) override;
         void prepare() override;
-        void draw_tessellated_path(const Path& path, const Paint& paint, float line_width,
-                                   const Transform& transform) override;
+        void submit_path_geometry(const detail::PathGeometry& geometry) override;
         void draw_tessellated_path_blur(const Path& path, const Paint& paint,
                                         float line_width, const ShadowKernel& kernel,
                                         float source_alpha,
