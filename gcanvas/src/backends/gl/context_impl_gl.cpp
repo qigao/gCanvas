@@ -2225,22 +2225,9 @@ namespace GCANVAS_GL_PROFILE_NAMESPACE
         }
     }
 
-    void ContextImplGl::draw_tessellated_path(const Path& path, const Paint& paint,
-                                                   float line_width,
-                                                   const Transform& transform)
+    void ContextImplGl::submit_path_geometry(const detail::PathGeometry& geometry)
     {
         ContextImplGl* impl = getImpl(this);
-        const Transform device_transform =
-            Transform::scaling(impl->_metrics.scale_x * impl->_metrics.dpi_scale,
-                               impl->_metrics.scale_y * impl->_metrics.dpi_scale) *
-            Transform::translation(impl->_metrics.offset_x, impl->_metrics.offset_y) * transform;
-        detail::PathGeometry geometry =
-            detail::tessellate_path(path, paint, device_transform, line_width,
-                                    _resource_limits.max_path_mesh_quads,
-                                    _resource_limits.path_paint_texture_size);
-        if (geometry.mask_quads.empty())
-            return;
-
         const std::size_t required = geometry.mask_quads.size() + 1U;
         if (required > static_cast<std::size_t>(std::numeric_limits<int>::max()) ||
             impl->storage.size() >

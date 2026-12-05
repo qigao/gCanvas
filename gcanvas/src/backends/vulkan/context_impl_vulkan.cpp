@@ -1554,26 +1554,17 @@ namespace gcanvas
 #endif
     }
 
-    void ContextImplVulkan::draw_tessellated_path(const Path& path, const Paint& paint,
-                                                   float line_width,
-                                                   const Transform& transform)
+    std::size_t ContextImplVulkan::available_path_mesh_quads() const
+    {
+        if (storage.size() + 1U >= uniform_rect_capacity)
+            throw std::length_error("Vulkan path storage limit reached");
+        return (std::min)(_resource_limits.max_path_mesh_quads,
+                          uniform_rect_capacity - storage.size() - 1U);
+    }
+
+    void ContextImplVulkan::submit_path_geometry(const detail::PathGeometry& geometry)
     {
         ContextImplVulkan* impl = getImpl(this);
-        const Transform device_transform =
-            Transform::scaling(impl->_metrics.scale_x * impl->_metrics.dpi_scale,
-                               impl->_metrics.scale_y * impl->_metrics.dpi_scale) *
-            Transform::translation(impl->_metrics.offset_x, impl->_metrics.offset_y) * transform;
-        if (impl->storage.size() + 1U >= uniform_rect_capacity)
-            throw std::length_error("Vulkan path storage limit reached");
-        const std::size_t available_quads =
-            uniform_rect_capacity - impl->storage.size() - 1U;
-        detail::PathGeometry geometry = detail::tessellate_path(
-            path, paint, device_transform, line_width,
-            std::min(_resource_limits.max_path_mesh_quads, available_quads),
-            _resource_limits.path_paint_texture_size);
-        if (geometry.mask_quads.empty())
-            return;
-
         const std::size_t required = geometry.mask_quads.size() + 1U;
         if (required > std::numeric_limits<std::uint32_t>::max() ||
             impl->storage.size() > std::numeric_limits<std::uint32_t>::max() - required ||
