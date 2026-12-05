@@ -20,6 +20,7 @@
 
 namespace gcanvas
 {
+    namespace detail { struct PathGeometry; }
 #if defined(GCANVAS_ENABLE_SHADER_RUNTIME)
     class ShaderAsset;
     class Shader;
@@ -141,6 +142,40 @@ namespace gcanvas
                        const Transform& transform = {});
         void stroke_path(const Path& path, const Paint& paint, float line_width,
                          const Transform& transform = {});
+
+        // A shareable immutable CPU mesh and its paint for immediate replay.
+        // The preparing Context must outlive the snapshot. Submit on that
+        // context with the same physical extent and projection. A gradient
+        // may acquire its bounded paint texture on submission.
+        class PreparedPath
+        {
+        public:
+            PreparedPath(const PreparedPath&) = default;
+            PreparedPath(PreparedPath&&) noexcept = default;
+            PreparedPath& operator=(const PreparedPath&) = default;
+            PreparedPath& operator=(PreparedPath&&) noexcept = default;
+            LayerPixelRect bounds() const noexcept { return bounds_; }
+
+        private:
+            friend class Context;
+            PreparedPath() = default;
+            const Context* owner_ = nullptr;
+            CanvasMetrics metrics_{};
+            int surface_width_ = 0, surface_height_ = 0;
+            LayerPixelRect bounds_{};
+            std::shared_ptr<const detail::PathGeometry> geometry_;
+        };
+
+        // Zero line width selects fill; positive width selects the existing
+        // round stroke mesh. Solid and gradient paints are immutable.
+        // Initialize one quad budget per replay plan. A successful nonempty
+        // snapshot deducts retained mask capacity plus its paint quad.
+        // A failed preparation or an empty snapshot leaves the budget intact.
+        std::size_t prepared_path_quad_budget() const;
+        PreparedPath prepare_path(const Path& path, const Paint& paint,
+                                  float line_width, const Transform& transform,
+                                  std::size_t& remaining_quads) const;
+        void submit_prepared_path(const PreparedPath& prepared);
 
         /**
          * Draws a bounded sampled Gaussian blur of a filled or stroked path.
@@ -551,8 +586,13 @@ namespace gcanvas
         virtual void register_image(Image* image) = 0;
         virtual void register_font(Font* font) = 0;
         virtual void update_image(Image* image) = 0;
+        detail::PathGeometry prepare_path_geometry(const Path& path, const Paint& paint,
+                                                   float line_width, const Transform& transform,
+                                                   std::size_t maximum_quads) const;
         virtual void draw_tessellated_path(const Path& path, const Paint& paint,
-                                           float line_width, const Transform& transform) = 0;
+                                           float line_width, const Transform& transform);
+        virtual std::size_t available_path_mesh_quads() const;
+        virtual void submit_path_geometry(const detail::PathGeometry& geometry);
         virtual void draw_tessellated_path_blur(
             const Path& path, const Paint& paint, float line_width,
             const ShadowKernel& kernel, float source_alpha,

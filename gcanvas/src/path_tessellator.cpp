@@ -34,6 +34,8 @@ namespace gcanvas::detail
 
         void update_bounds(MeshPoint point, MeshBounds& bounds)
         {
+            if (!std::isfinite(point.x) || !std::isfinite(point.y))
+                throw std::invalid_argument("gCanvas path mesh vertex projection overflow");
             bounds.minimum_x = std::min(bounds.minimum_x, point.x);
             bounds.minimum_y = std::min(bounds.minimum_y, point.y);
             bounds.maximum_x = std::max(bounds.maximum_x, point.x);
@@ -365,6 +367,8 @@ namespace gcanvas::detail
         if (geometry.mask_quads.empty())
             return geometry;
 
+        geometry.mask_minimum = {bounds.minimum_x, bounds.minimum_y};
+        geometry.mask_maximum = {bounds.maximum_x, bounds.maximum_y};
         geometry.solid_color = paint.type() == Paint::Type::Solid
                                    ? paint.solid_color()
                                    : color(255, 255, 255, 255);
