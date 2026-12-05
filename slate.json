@@ -70,8 +70,10 @@
     "shader-compiler-mingw": { "inherits": "shader-mingw", "config": "shader-compiler" },
     "gpu": { "inherits": "release", "config": "gpu" },
     "vulkan": { "inherits": "release", "config": "vulkan" },
+    "shader-vulkan": { "inherits": "vulkan", "config": "shader-vulkan" },
     "svg": { "inherits": "release", "config": "svg" },
     "gles": { "inherits": "release", "config": "gles" },
+    "shader-gles": { "inherits": "gles", "config": "shader-gles" },
     "layout": { "inherits": "optimized", "config": "layout" },
     "layout-benchmarks": { "inherits": "layout", "config": "layout-benchmarks" }
   }

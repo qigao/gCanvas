@@ -14,6 +14,13 @@ namespace gcanvas::shader
 
 inline constexpr std::uint32_t kAssetAbi = 1;
 inline constexpr const char* kPortableFragmentProfile = "portable-fragment-v1";
+// Associated-color intermediate pass, not an ordinary Image material.
+inline constexpr const char* kPortableLayerFilterProfile = "portable-layer-filter-v1";
+
+inline bool supported_fragment_profile(std::string_view profile) noexcept
+{
+    return profile == kPortableFragmentProfile || profile == kPortableLayerFilterProfile;
+}
 inline constexpr std::size_t kMaxFields = 16;
 inline constexpr std::size_t kMaxComponents = 16;
 inline constexpr std::size_t kMaxBlockBytes = 16384;

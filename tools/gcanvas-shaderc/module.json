@@ -89,6 +89,48 @@
           ]
         },
         {
+          "name": "compile-gaussian5",
+          "tool": "gcanvas-shaderc",
+          "inputs": [
+            "$root/gcanvas/shaders/filters/gaussian5.shader.json",
+            "$root/gcanvas/shaders/filters/gaussian5.slang",
+            "$root/build/host-slang/${host:rid}/bin/slangc${host:exe}",
+            "$root/build/host-slang/${host:rid}/toolchain-lock.json"
+          ],
+          "outputs": [
+            "$builddir/gcanvas-shaders/gaussian5/manifest.json",
+            "$builddir/gcanvas-shaders/gaussian5/parameters.hpp"
+          ],
+          "args": [
+            "--asset", "$root/gcanvas/shaders/filters/gaussian5.shader.json",
+            "--slangc", "$root/build/host-slang/${host:rid}/bin/slangc${host:exe}",
+            "--toolchain-lock", "$root/build/host-slang/${host:rid}/toolchain-lock.json",
+            "--output", "$builddir/gcanvas-shaders/gaussian5",
+            "--depfile", "$builddir/gcanvas-shaders/gaussian5/asset.d"
+          ]
+        },
+        {
+          "name": "compile-gaussian17",
+          "tool": "gcanvas-shaderc",
+          "inputs": [
+            "$root/gcanvas/shaders/filters/gaussian17.shader.json",
+            "$root/gcanvas/shaders/filters/gaussian17.slang",
+            "$root/build/host-slang/${host:rid}/bin/slangc${host:exe}",
+            "$root/build/host-slang/${host:rid}/toolchain-lock.json"
+          ],
+          "outputs": [
+            "$builddir/gcanvas-shaders/gaussian17/manifest.json",
+            "$builddir/gcanvas-shaders/gaussian17/parameters.hpp"
+          ],
+          "args": [
+            "--asset", "$root/gcanvas/shaders/filters/gaussian17.shader.json",
+            "--slangc", "$root/build/host-slang/${host:rid}/bin/slangc${host:exe}",
+            "--toolchain-lock", "$root/build/host-slang/${host:rid}/toolchain-lock.json",
+            "--output", "$builddir/gcanvas-shaders/gaussian17",
+            "--depfile", "$builddir/gcanvas-shaders/gaussian17/asset.d"
+          ]
+        },
+        {
           "name": "compile-image-vertex",
           "tool": "gcanvas-shaderc",
           "inputs": [
@@ -121,6 +163,7 @@
           "--toolchain-lock", "$root/build/host-slang/${host:rid}/toolchain-lock.json",
           "--asset", "$root/gcanvas/shaders/materials/color_matrix.shader.json",
           "--renderer-image-vertex", "$root/gcanvas/shaders/renderer/image_vertex.slang",
+          "--layer-filter", "$root/gcanvas/shaders/filters/gaussian5.shader.json",
           "--builtin-assets", "$builddir/gcanvas-shaders",
           "--gcanvas-root", "$root/gcanvas",
           "--work", "$builddir/gcanvas-shader-compiler-test"

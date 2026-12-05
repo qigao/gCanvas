@@ -401,7 +401,7 @@ Result validate_schema(const Schema& schema) noexcept
 Result validate_binding_plan(const Schema& schema, const BindingPlan& plan) noexcept
 {
     if (auto result = validate_schema(schema); !result) return result;
-    if (plan.asset_abi != kAssetAbi || plan.profile != kPortableFragmentProfile || !target_name(plan.target))
+    if (plan.asset_abi != kAssetAbi || !supported_fragment_profile(plan.profile) || !target_name(plan.target))
         return fail(Status::UnsupportedProfile, "unsupported shader asset ABI, profile or target");
     if (plan.entry != "main" || !identifier(plan.block.name) ||
         plan.block.size == 0 || plan.block.size > kMaxBlockBytes ||
@@ -504,7 +504,7 @@ Result parse_manifest_json(std::string_view text, AssetModel& output)
             !read_string(json, "profile", profile) || !json.contains("schema") ||
             !json.contains("targets") || !json.at("targets").is_array())
             return fail(Status::InvalidJson, "manifest requires asset_abi, profile, schema and targets");
-        if (abi != kAssetAbi || profile != kPortableFragmentProfile)
+        if (abi != kAssetAbi || !supported_fragment_profile(profile))
             return fail(Status::UnsupportedProfile, "unsupported shader asset ABI or profile");
         AssetModel candidate;
         if (auto result = read_schema(json.at("schema"), candidate.schema); !result) return result;

@@ -705,6 +705,157 @@ namespace
         expect(26, 16, {0, 0, 0, 0});
         expect(5, 26, {64, 64, 64, 64});
     }
+
+    void verify_managed_vulkan_gaussian(gcanvas::Context& canvas)
+    {
+        using namespace gcanvas;
+        // Exercise slot reuse without intermediate readback, then a physical
+        // impulse with the independent H/V UNORM8 oracle. Same function runs
+        // after actual swapchain resize to prove target/parameter recreation.
+        const auto& asset = shader::gaussian5_asset();
+        const auto saved = canvas.metrics();
+        const int width = canvas.get_width(), height = canvas.get_height();
+        canvas.set_metrics(CanvasMetrics{width, height});
+        for (int i = 0; i < 5; ++i)
+        {
+            canvas.set_clear_color(color(0,0,0,0));
+            canvas.begin_gaussian_layer(0.5f, asset);
+            canvas.set_fill_color(color(255, i * 30, 0, 255));
+            canvas.fill_rect(2,2,16,16);
+            canvas.end_layer();
+            canvas.draw_frame();
+            canvas.present_frame();
+        }
+        canvas.set_clear_color(color(0,0,0,0));
+        canvas.begin_gaussian_layer(1.0f, asset);
+        canvas.set_fill_color(color(255,255,255,255));
+        canvas.fill_rect(8,8,1,1);
+        canvas.end_layer();
+        canvas.draw_frame();
+        const auto pixels = canvas.read_pixels();
+        canvas.present_frame();
+        std::array<double, 5> kernel{};
+        double total = 0;
+        for (int k = -2; k <= 2; ++k)
+            total += kernel[k + 2] = std::exp(-0.5 * k * k);
+        for (auto& w : kernel) w /= total;
+        for (int y = 4; y <= 12; ++y)
+            for (int x = 4; x <= 12; ++x)
+            {
+                const auto actual = sample_logical_pixel(canvas, pixels, "vulkan",
+                    width, height, static_cast<float>(x), static_cast<float>(y));
+                const int dx = x - 8, dy = y - 8;
+                const int expected = std::abs(dx) <= 2 && std::abs(dy) <= 2
+                    ? static_cast<int>(std::lround(std::lround(255.0 * kernel[dx + 2]) *
+                                                   kernel[dy + 2]))
+                    : 0;
+                for (const auto channel : actual)
+                    if (std::abs(static_cast<int>(channel) - expected) > 3)
+                        throw std::runtime_error("managed Vulkan Gaussian impulse mismatch at " +
+                            std::to_string(x) + "," + std::to_string(y));
+            }
+        canvas.set_metrics(saved);
+        std::cout << "Vulkan managed Gaussian impulse / frame-slot pixels PASS\n";
+    }
+
+#if defined(GCANVAS_TEST_VULKAN)
+    void verify_managed_variable_gaussian(gcanvas::Context& canvas,
+                                           const gcanvas::ShaderAsset& asset)
+    {
+        using namespace gcanvas;
+        const auto saved = canvas.metrics();
+        const int width = canvas.get_width(), height = canvas.get_height();
+        canvas.set_metrics(CanvasMetrics{width, height});
+        // Cycle both managed slots with changing weight snapshots, without
+        // intermediate readback. Then prove the final two-axis impulse.
+        for (int i = 0; i < 5; ++i)
+        {
+            canvas.set_clear_color(color(0,0,0,0));
+            const LayerEffectStage stages[] = {
+                {LayerFilterAbi::Gaussian5, &shader::gaussian5_asset()},
+                {LayerFilterAbi::Gaussian17, &asset, 4 + i, 1.0 + i * 0.5}};
+            canvas.begin_effect_layer(1.0f, stages, 2U);
+            canvas.set_fill_color(color(255, i * 30, 0, 255));
+            canvas.fill_rect(2,2,16,16);
+            canvas.end_layer();
+            canvas.draw_frame();
+            canvas.present_frame();
+        }
+        canvas.set_clear_color(color(0,0,0,0));
+        const LayerEffectStage stages[] = {
+            {LayerFilterAbi::Gaussian17, &asset, 0, 1.0},
+            {LayerFilterAbi::Gaussian17, &asset, 4, 2.0}};
+        canvas.begin_effect_layer(1.0f, stages, 2U);
+        canvas.set_fill_color(color(255,255,255,255));
+        canvas.fill_rect(10,10,1,1);
+        canvas.end_layer();
+        canvas.draw_frame();
+        const auto pixels = canvas.read_pixels();
+        canvas.present_frame();
+        double total = 0.0;
+        const auto weight = [](int k) { return std::exp(-0.5 * k * k / 4.0); };
+        for (int k = -4; k <= 4; ++k) total += weight(k);
+        for (int y = 4; y <= 16; ++y)
+            for (int x = 4; x <= 16; ++x)
+            {
+                const auto actual = sample_logical_pixel(canvas, pixels, "vulkan",
+                    width, height, static_cast<float>(x), static_cast<float>(y));
+                const int dx = x - 10, dy = y - 10;
+                const int expected = std::abs(dx) <= 4 && std::abs(dy) <= 4
+                    ? static_cast<int>(std::lround(std::lround(255.0 * weight(dx) / total) *
+                                                    weight(dy) / total)) : 0;
+                for (const auto channel : actual)
+                    if (std::abs(static_cast<int>(channel) - expected) > 3)
+                        throw std::runtime_error("managed Vulkan variable Gaussian impulse mismatch");
+            }
+        // The two managed slots currently hold full-target pools. Replace
+        // them independently at completion, then alternate translated and
+        // resized local tiles without intermediate readback.
+        const auto& fixed = shader::gaussian5_asset();
+        for (int i = 0; i < 5; ++i)
+        {
+            const int x = 8+i, y = 9+i;
+            const LayerEffectStage chain[] = {
+                {LayerFilterAbi::Gaussian5, &fixed},
+                {LayerFilterAbi::Gaussian17, &asset, i+2, 1.0+i*.25}};
+            canvas.set_clear_color(color(0,0,0,0));
+            canvas.begin_local_effect_layer(1.0f, chain, 2U,
+                {x,y,x+1,y+1}, {0,0,width,height});
+            canvas.set_fill_color(color(255,255,255,255));
+            canvas.fill_rect(x,y,1,1);
+            canvas.end_layer();
+            canvas.draw_frame();
+            canvas.present_frame();
+        }
+        canvas.set_clear_color(color(0,0,0,0));
+        canvas.begin_local_effect_layer(1.0f, stages, 2U,
+            {10,10,11,11}, {0,0,width,height});
+        canvas.set_fill_color(color(255,255,255,255));
+        canvas.fill_rect(10,10,1,1);
+        canvas.end_layer();
+        canvas.draw_frame();
+        const auto local = canvas.read_pixels();
+        canvas.present_frame();
+        if (pixels.size() != local.size())
+            throw std::runtime_error("Managed Vulkan local readback extent mismatch");
+        for (std::size_t i = 0; i < local.size(); ++i)
+            if (std::abs(static_cast<int>(local[i])-static_cast<int>(pixels[i])) > 2)
+                throw std::runtime_error("Managed Vulkan local/full frame mismatch");
+        // Previous slot: source (12,13), mixed conservative halo 10,
+        // 21x21 Layer+Scratch. Current slot: source (10,10), halo 16,
+        // clipped at the true top/left surface, 27x27 Layer+Scratch.
+        const auto clamp_extent = [](int a, int b) { return (std::min)(a,b); };
+        const auto expected_pool = 2U * (static_cast<std::size_t>(clamp_extent(width-2,21)) *
+            static_cast<std::size_t>(clamp_extent(height-3,21)) +
+            static_cast<std::size_t>(clamp_extent(width,27)) *
+            static_cast<std::size_t>(clamp_extent(height,27)));
+        if (canvas.layer_limits().retained_local_pixels != expected_pool)
+            throw std::runtime_error("Managed Vulkan local slot pool extent mismatch");
+        canvas.set_metrics(saved);
+        std::cout << "Vulkan managed Gaussian17 effect-chain / frame-slot pixels PASS\n";
+        std::cout << "Vulkan managed local effect / mixed extent frame-slot pixels PASS\n";
+    }
+#endif
 #endif
 } // namespace
 
@@ -986,7 +1137,10 @@ int main(int argc, char** argv)
         gcanvas::test::MaterialPixelCases material_cases(canvas);
         material_cases.run();
         if (backend == "vulkan")
+        {
             verify_managed_vulkan_layers(canvas, true);
+            verify_managed_vulkan_gaussian(canvas);
+        }
 #endif
 
         bool rejected_negative_framebuffer = false;
@@ -1095,6 +1249,7 @@ int main(int argc, char** argv)
         if (backend == "vulkan")
         {
             verify_managed_vulkan_layers(canvas, true);
+            verify_managed_vulkan_gaussian(canvas);
             std::cout << "Vulkan managed nested layer / frame-slot / resize pixels PASS\n";
         }
 #endif
@@ -1208,6 +1363,28 @@ int main(int argc, char** argv)
 #if defined(GCANVAS_TEST_VULKAN)
             gcanvas::test::verify_vulkan_capture_pixels();
             std::cout << "Vulkan borrowed capture / legacy alpha pixels PASS\n";
+#if defined(GCANVAS_ENABLE_SHADER_RUNTIME)
+            {
+                // Keep a separate small window for the managed slot/resize
+                // sequence; both filter identities now coexist in its Context.
+                const auto& asset = gcanvas::shader::gaussian17_asset();
+                auto variable_window = gcanvas::Window::create(config);
+                auto& variable = variable_window->create_context();
+                verify_managed_variable_gaussian(variable, asset);
+                const int previous_width = variable.get_width();
+                const int previous_height = variable.get_height();
+                variable_window->set_size(96, 48);
+                variable_window->poll_events();
+                auto* native = static_cast<gcanvas::WindowImpl&>(*variable_window)._glfw_window;
+                int framebuffer_width = 0, framebuffer_height = 0;
+                glfwGetFramebufferSize(native, &framebuffer_width, &framebuffer_height);
+                if ((framebuffer_width == previous_width && framebuffer_height == previous_height) ||
+                    variable.get_width() != framebuffer_width ||
+                    variable.get_height() != framebuffer_height)
+                    throw std::runtime_error("managed Gaussian17 resize did not publish physical extent");
+                verify_managed_variable_gaussian(variable, asset);
+            }
+#endif
 #endif
             constexpr std::size_t vulkan_draw_capacity = 65536U * 2U;
             bool rejected_overflow = false;

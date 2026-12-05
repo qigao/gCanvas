@@ -2,20 +2,20 @@
   "targets": {
     "gcanvas_contract_test": {
       "kind": "executable",
-      "when": { "config": ["release", "gpu", "vulkan", "svg", "gles", "shader", "shader-vulkan"] },
+      "when": { "config": ["release", "gpu", "vulkan", "svg", "gles", "shader-gles", "shader", "shader-vulkan"] },
       "sources": { "files": ["contract_test.cpp"] },
       "private": { "deps": ["gcanvas_core"] },
       "test": { "name": "gcanvas_contract", "labels": ["gcanvas"] }
     },
     "gcanvas_utf8_test": {
       "kind": "executable",
-      "when": { "config": ["release", "gpu", "vulkan", "svg", "gles", "shader", "shader-vulkan"] },
+      "when": { "config": ["release", "gpu", "vulkan", "svg", "gles", "shader-gles", "shader", "shader-vulkan"] },
       "sources": { "files": ["utf8_test.cpp"] },
       "test": { "name": "gcanvas_utf8", "labels": ["gcanvas"] }
     },
     "gcanvas_shader_model_test": {
       "kind": "executable",
-      "when": { "config": ["shader", "shader-vulkan"] },
+      "when": { "config": ["shader", "shader-vulkan", "shader-gles"] },
       "sources": { "files": [
         "shader_model_test.cpp",
         "shader_model_other_tu.cpp",
@@ -36,7 +36,7 @@
     },
     "gcanvas_gles_smoke_test": {
       "kind": "executable",
-      "when": { "os": "linux", "config": "gles" },
+      "when": { "os": "linux", "config": ["gles", "shader-gles"] },
       "sources": { "files": ["gles_smoke_test.cpp"] },
       "private": { "deps": ["gcanvas_opengles"], "libs": ["EGL"] },
       "test": { "name": "gcanvas_gles_smoke", "labels": ["gcanvas", "gpu", "opengles"] }

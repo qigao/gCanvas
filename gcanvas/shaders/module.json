@@ -1,12 +1,12 @@
 {
   "targets": {
     "gcanvas_salts_core": {
-      "when": { "config": ["shader", "shader-vulkan", "shader-compiler"] },
+      "when": { "config": ["shader", "shader-vulkan", "shader-gles", "shader-compiler"] },
       "provider": {
         "path": "$root/build/shader-sdk/salts-base-0.1.14/share/slate/salts/pkg.json"
       },
       "variants": [{
-        "when": { "os": ["linux", "macos"], "config": "shader-compiler" },
+        "when": { "os": ["linux", "macos"] },
         "provider": {
           "path": "$root/build/shader-sdk/salts-base-0.1.14-${host:rid}/share/slate/salts/pkg.json"
         }
@@ -14,7 +14,7 @@
     },
     "gcanvas_cmeta": {
       "kind": "static",
-      "when": { "config": ["shader", "shader-vulkan", "shader-compiler"] },
+      "when": { "config": ["shader", "shader-vulkan", "shader-gles", "shader-compiler"] },
       "sources": { "files": [
         "$root/build/shader-sdk/cmeta-0.1.13-source/cmeta/src/abi.c",
         "$root/build/shader-sdk/cmeta-0.1.13-source/cmeta/src/cmeta.c",
@@ -46,14 +46,14 @@
     },
     "gcanvas_shader_model": {
       "kind": "static",
-      "when": { "config": ["shader", "shader-vulkan", "shader-compiler"] },
+      "when": { "config": ["shader", "shader-vulkan", "shader-gles", "shader-compiler"] },
       "sources": { "files": ["../src/shader_model.cpp"] },
       "public": { "includeDirs": ["../include"], "deps": ["gcanvas_cmeta"] },
       "private": { "deps": ["gcanvas_shader_json"] }
     },
     "gcanvas_shader_runtime": {
       "kind": "static",
-      "when": { "config": ["shader", "shader-vulkan"] },
+      "when": { "config": ["shader", "shader-vulkan", "shader-gles"] },
       "sources": { "files": ["../src/shader_runtime.cpp", "../src/shader_builtins.cpp"] },
       "public": { "deps": ["gcanvas_core", "gcanvas_shader_model"] },
       "private": { "deps": ["gcanvas_shader_json", "gcanvas_shader_sha"] }

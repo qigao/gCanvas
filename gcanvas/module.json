@@ -9,7 +9,7 @@
   "targets": {
     "gcanvas_core": {
       "kind": "static",
-      "when": { "config": ["release", "gpu", "vulkan", "svg", "gles", "shader", "shader-vulkan"] },
+      "when": { "config": ["release", "gpu", "vulkan", "svg", "gles", "shader-gles", "shader", "shader-vulkan"] },
       "sources": { "files": [
         "src/color.cpp",
         "src/context.cpp",
@@ -22,7 +22,7 @@
       "public": { "includeDirs": ["include"] },
       "private": { "deps": ["gcanvas_freetype", "gcanvas_stb"] },
       "variants": [{
-        "when": { "config": ["shader", "shader-vulkan"] },
+        "when": { "config": ["shader", "shader-vulkan", "shader-gles"] },
         "public": { "defines": { "GCANVAS_ENABLE_SHADER_RUNTIME": "1" } }
       }]
     },
@@ -49,7 +49,7 @@
     },
     "gcanvas_opengles": {
       "kind": "static",
-      "when": { "os": "linux", "config": "gles" },
+      "when": { "os": "linux", "config": ["gles", "shader-gles"] },
       "sources": { "files": [
         "src/backends/gl/context_impl_gl.cpp",
         "src/backends/gl/font_impl_gl.cpp",
@@ -64,7 +64,11 @@
         "defines": { "GCANVAS_GL_GLES": "1" },
         "deps": ["gcanvas_freetype", "gcanvas_stb"],
         "libs": ["GLESv2"]
-      }
+      },
+      "variants": [{
+        "when": { "config": "shader-gles" },
+        "public": { "deps": ["gcanvas_shader_runtime"] }
+      }]
     },
     "gcanvas_vulkan": {
       "kind": "static",
@@ -133,7 +137,7 @@
     },
     "gcanvas": {
       "kind": "header_only",
-      "when": { "config": ["release", "gpu", "vulkan", "svg", "gles", "shader", "shader-vulkan"] },
+      "when": { "config": ["release", "gpu", "vulkan", "svg", "gles", "shader-gles", "shader", "shader-vulkan"] },
       "public": { "deps": ["gcanvas_core"] },
       "variants": [
         {
@@ -153,7 +157,7 @@
           "public": { "deps": ["gcanvas_svg"] }
         },
         {
-          "when": { "os": "linux", "config": "gles" },
+          "when": { "os": "linux", "config": ["gles", "shader-gles"] },
           "public": { "deps": ["gcanvas_opengles"] }
         }
       ]

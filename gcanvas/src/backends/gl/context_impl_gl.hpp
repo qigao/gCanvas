@@ -2,6 +2,7 @@
 #define GCANVAS_GL_CONTEXT_HPP
 
 #include "gcanvas/context.hpp"
+#include "../../layer_region_plan.hpp"
 #include "gl_backend.hpp"
 #include "gl_api.hpp"
 
@@ -9,12 +10,14 @@
 #include <vector>
 #include <array>
 #include <atomic>
+#include <optional>
 
 #include "gcanvas/vec2.hpp"
 #include "gcanvas/color.hpp"
 #include "image_impl_gl.hpp"
 #if defined(GCANVAS_ENABLE_SHADER_RUNTIME)
 #include "../../shader_runtime.hpp"
+#include "../../layer_effect_plan.hpp"
 #endif
 
 //#define UNIFORM_BUFFER_ARRAY_MAX_COUNT 65536*2
@@ -83,6 +86,8 @@ namespace GCANVAS_GL_PROFILE_NAMESPACE
             draw_call_type type;
             int path_index = -1;
             float layer_opacity = 1.0f;
+            bool layer_filter = false;
+            std::size_t layer_filter_index = 0;
         };
         struct path_draw
         {
@@ -165,11 +170,48 @@ namespace GCANVAS_GL_PROFILE_NAMESPACE
         GLuint layer_program_ = 0;
         GLint layer_source_location_ = -1;
         GLint layer_opacity_location_ = -1;
+        GLint layer_origin_location_ = -1;
         int layer_width_ = 0, layer_height_ = 0;
         int queued_layer_width_ = 0, queued_layer_height_ = 0;
         std::size_t layer_count_ = 0;
         std::size_t layer_depth_ = 0;
         std::size_t layer_peak_depth_ = 0;
+        std::size_t layer_work_units_ = 0;
+        bool layer_needs_filter_ = false;
+        layer_target layer_filter_scratch_{};
+        // A local frame has exactly one top-level scope; after end_layer
+        // the plan remains queued until submission. Pool dimensions are
+        // independent of the root surface extent.
+        std::optional<detail::LayerRegionPlan> local_layer_region_;
+        bool local_layer_pool_ = false;
+        void begin_layer_impl(float opacity, bool filter, std::size_t added_work,
+                              std::size_t filter_index = 0,
+                              const detail::LayerRegionPlan* local = nullptr);
+        void set_local_layer_scissor(LayerPixelRect area) const;
+#if defined(GCANVAS_ENABLE_SHADER_RUNTIME)
+        // Exactly two admitted ABI slots: Gaussian5 and Gaussian17. Never
+        // replace a pinned identity or grow a program cache with parameter changes.
+        struct layer_filter_program
+        {
+            std::optional<ShaderAsset> asset;
+            GLuint program = 0;
+            GLint source_location = -1;
+        };
+        std::array<layer_filter_program, 2> layer_filter_programs_{};
+        struct layer_filter_parameters
+        {
+            std::array<std::array<std::uint8_t, 48>, detail::kMaxLayerFragmentPasses> blocks{};
+            detail::LayerEffectPlan effect;
+        };
+        // Indexed by recorded LAYER_BEGIN, retained through replay. Distinct
+        // sibling/nested groups must never observe the last recorded weights.
+        std::vector<layer_filter_parameters> layer_filter_parameters_;
+        void record_effect_layer(float opacity, const LayerEffectStage* stages,
+                                 std::size_t count, const LayerPixelRect* source,
+                                 const LayerPixelRect* requested);
+        void prepare_layer_filter(std::size_t program_index);
+        void execute_layer_filter(layer_target& source, const layer_filter_parameters& parameters);
+#endif
         void prepare_layer_target();
         static void destroy_layer_target(layer_target& target) noexcept;
         void release_layer_targets() noexcept;
@@ -290,11 +332,35 @@ namespace GCANVAS_GL_PROFILE_NAMESPACE
         LayerLimits layer_limits() const noexcept override
         {
             const auto depth = _resource_limits.max_layer_depth;
-            return {depth < layer_depth_limit ? depth : layer_depth_limit,
+            const bool same_extent = layer_width_ == _width && layer_height_ == _height;
+            LayerLimits limits{depth < layer_depth_limit ? depth : layer_depth_limit,
                     _resource_limits.max_layers_per_frame, _resource_limits.max_layer_pixels,
-                    _resource_limits.max_layer_work_pixels, 1U};
+                    _resource_limits.max_layer_work_pixels, 1U,
+                    same_extent ? layer_target_count_ : 0U,
+                    same_extent && layer_filter_scratch_.framebuffer ? 1U : 0U};
+#if defined(GCANVAS_ENABLE_SHADER_RUNTIME)
+            limits.gaussian5 = true;
+            limits.gaussian17 = true;
+            limits.max_effect_stages = kMaxLayerEffectStages;
+            limits.local_effect_layers = true;
+            if (local_layer_pool_)
+                limits.retained_local_pixels = static_cast<std::size_t>(layer_width_) *
+                    static_cast<std::size_t>(layer_height_) *
+                    (layer_target_count_ + (layer_filter_scratch_.framebuffer ? 1U : 0U));
+#endif
+            return limits;
         }
         void begin_layer(float opacity) override;
+#if defined(GCANVAS_ENABLE_SHADER_RUNTIME)
+        void begin_gaussian_layer(float opacity, const ShaderAsset& asset) override;
+        void begin_gaussian_layer(float opacity, const ShaderAsset& asset,
+                                  int radius, double sigma) override;
+        void begin_effect_layer(float opacity, const LayerEffectStage* stages,
+                                std::size_t count) override;
+        void begin_local_effect_layer(float opacity, const LayerEffectStage* stages,
+                                      std::size_t count, LayerPixelRect source,
+                                      LayerPixelRect requested_output) override;
+#endif
         void end_layer() override;
         void draw_frame() override;
         void present_frame() override;

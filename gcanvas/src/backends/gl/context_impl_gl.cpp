@@ -10,9 +10,12 @@
 #include "font_impl_gl.hpp"
 #include "../../path_tessellator.hpp"
 #include "../../resources.hpp"
+#include "../../layer_region_plan.hpp"
 #include "../../utf8.hpp"
 #if defined(GCANVAS_ENABLE_SHADER_RUNTIME)
 #include "../../shader_builtins.hpp"
+#include "../../gaussian_kernel.hpp"
+#include "../../layer_filter_contract.hpp"
 #endif
 
 
@@ -914,6 +917,11 @@ namespace GCANVAS_GL_PROFILE_NAMESPACE
                                    const Transform& transform)
     {
         const MaterialSnapshot snapshot = shader_resources->snapshot(material);
+        // A custom fragment may read window coordinates (gl_FragCoord).
+        // The initial local profile only admits the renderer-owned image
+        // material whose UV-based behavior is independent of FBO origin.
+        if (local_layer_region_ && layer_depth_ != 0U && &material != default_image_material)
+            throw std::invalid_argument("Local effect capture does not admit custom image Material");
         validate_resource(image);
         const ImageQuad quad = make_image_quad(x, y, width, height, transform);
         if (!std::isfinite(src_x) || !std::isfinite(src_y) ||
@@ -1353,6 +1361,95 @@ namespace GCANVAS_GL_PROFILE_NAMESPACE
 
     void ContextImplGl::begin_layer(float opacity)
     {
+        begin_layer_impl(opacity, false, 1U);
+    }
+
+#if defined(GCANVAS_ENABLE_SHADER_RUNTIME)
+    void ContextImplGl::begin_gaussian_layer(float opacity, const ShaderAsset& asset)
+    {
+        const LayerEffectStage stage{LayerFilterAbi::Gaussian5, &asset};
+        begin_effect_layer(opacity, &stage, 1U);
+    }
+
+    void ContextImplGl::begin_gaussian_layer(float opacity, const ShaderAsset& asset,
+                                              int radius, double sigma)
+    {
+        const LayerEffectStage stage{LayerFilterAbi::Gaussian17, &asset, radius, sigma};
+        begin_effect_layer(opacity, &stage, 1U);
+    }
+
+    void ContextImplGl::begin_effect_layer(float opacity, const LayerEffectStage* stages,
+                                           std::size_t count)
+    {
+        record_effect_layer(opacity, stages, count, nullptr, nullptr);
+    }
+
+    void ContextImplGl::begin_local_effect_layer(float opacity, const LayerEffectStage* stages,
+                                                 std::size_t count, LayerPixelRect source,
+                                                 LayerPixelRect requested_output)
+    {
+        record_effect_layer(opacity, stages, count, &source, &requested_output);
+    }
+
+    void ContextImplGl::record_effect_layer(float opacity, const LayerEffectStage* stages,
+                                            std::size_t count, const LayerPixelRect* source,
+                                            const LayerPixelRect* requested)
+    {
+        shader_resources->require_owner_thread();
+        if (local_layer_region_ || (source && layer_count_ != 0U))
+            throw std::logic_error("Local effect requires the only layer in its frame");
+        if (_width <= 0 || _height <= 0)
+            throw std::logic_error("Layer requires an idle nonempty target");
+        const auto target = _backend == Backend::OpenGLES
+            ? shader::Target::OpenGLES300 : shader::Target::OpenGL410;
+        std::array<const ShaderAsset*, 2> pinned{};
+        for (std::size_t i = 0; i < pinned.size(); ++i)
+            if (layer_filter_programs_[i].asset)
+                pinned[i] = &*layer_filter_programs_[i].asset;
+        const auto admitted = detail::admit_layer_effect(stages, count, target, pinned);
+        detail::LayerRegionPlan local{};
+        int width = _width, height = _height;
+        if (source)
+        {
+            if (!detail::plan_layer_regions(admitted.plan, _width, _height, *source, *requested, local))
+                throw std::invalid_argument("Invalid or overflowing local layer region");
+            if (local.output.empty() || local.capture.empty())
+                throw std::invalid_argument("Local layer requires a nonempty contribution");
+            width = local.allocation.x1 - local.allocation.x0;
+            height = local.allocation.y1 - local.allocation.y0;
+        }
+        layer_filter_parameters candidate{};
+        candidate.effect = admitted.plan;
+        for (std::size_t i = 0; i < candidate.effect.pass_count; ++i)
+        {
+            const auto& pass = candidate.effect.passes[i];
+            const auto& asset = *admitted.assets[detail::layer_program_slot(pass.abi)];
+            candidate.blocks[pass.parameter_slot] = detail::pack_layer_effect_pass(
+                pass, admitted.weights[i / 2U], asset, target, width, height);
+        }
+        const auto index = layer_filter_parameters_.size();
+        layer_filter_parameters_.push_back(candidate);
+        try
+        {
+            // Local reuse additionally clears every replacement target before
+            // its restricted pass. Charge those full tile writes explicitly.
+            const auto work = admitted.cost.work_units + (source ? admitted.plan.pass_count : 0U);
+            begin_layer_impl(opacity, true, work, index, source ? &local : nullptr);
+        }
+        catch (...)
+        {
+            layer_filter_parameters_.pop_back();
+            throw;
+        }
+        for (std::size_t i = 0; i < pinned.size(); ++i)
+            if (!pinned[i] && admitted.assets[i])
+                layer_filter_programs_[i].asset.emplace(*admitted.assets[i]);
+    }
+#endif
+
+    void ContextImplGl::begin_layer_impl(float opacity, bool filter, std::size_t added_work,
+                                        std::size_t filter_index, const detail::LayerRegionPlan* local)
+    {
 #if defined(GCANVAS_ENABLE_SHADER_RUNTIME)
         shader_resources->require_owner_thread();
 #endif
@@ -1360,6 +1457,8 @@ namespace GCANVAS_GL_PROFILE_NAMESPACE
             throw std::invalid_argument("Layer opacity must be finite and in [0,1]");
         if (rendering || headless || _width <= 0 || _height <= 0)
             throw std::logic_error("Layer requires an idle nonempty target");
+        if (local_layer_region_ || (local && layer_count_ != 0U))
+            throw std::logic_error("Local effect requires the only layer in its frame");
         if (layer_count_ != 0 &&
             (queued_layer_width_ != _width || queued_layer_height_ != _height))
             throw std::logic_error("Recorded layer frame extent changed");
@@ -1367,20 +1466,31 @@ namespace GCANVAS_GL_PROFILE_NAMESPACE
             layer_depth_ >= _resource_limits.max_layer_depth)
             throw std::length_error("Layer nesting depth exceeded");
 
-        const auto width = static_cast<std::size_t>(_width);
-        const auto height = static_cast<std::size_t>(_height);
-        if (width > _resource_limits.max_layer_pixels / height)
+        const int width = local ? local->allocation.x1 - local->allocation.x0 : _width;
+        const int height = local ? local->allocation.y1 - local->allocation.y0 : _height;
+        const bool same_extent = layer_width_ == width && layer_height_ == height;
+        const auto retained_depth = same_extent ? layer_target_count_ : 0U;
+        const auto peak = (std::max)((std::max)(retained_depth, layer_peak_depth_),
+                                     layer_depth_ + 1U);
+        const bool needs_scratch = filter || layer_needs_filter_ ||
+            (same_extent && layer_filter_scratch_.framebuffer != 0);
+        const auto budget = detail::check_full_layer_budget(width, height, peak, needs_scratch, 1U,
+            layer_work_units_, added_work, _resource_limits.max_layer_pixels,
+            _resource_limits.max_layer_work_pixels);
+        if (budget == detail::LayerFrameBudget::Target)
             throw std::length_error("Layer target pixel budget exceeded");
-        const auto pixels = width * height;
-        if (layer_depth_ + 1U > _resource_limits.max_layer_pixels / pixels)
-            throw std::length_error("Aggregate layer target pixel budget exceeded");
+        if (budget == detail::LayerFrameBudget::Retained)
+            throw std::length_error("Aggregate layer/filter target pixel budget exceeded");
         if (layer_count_ >= _resource_limits.max_layers_per_frame ||
-            layer_count_ >= _resource_limits.max_layer_work_pixels / pixels ||
+            budget == detail::LayerFrameBudget::Work ||
             storage.size() > static_cast<std::size_t>(std::numeric_limits<int>::max()))
             throw std::length_error("Layer frame work budget exceeded");
 
         draw_call_indices.push_back({static_cast<int>(storage.size()), -1,
-                                     LAYER_BEGIN, -1, opacity});
+                                     LAYER_BEGIN, -1, opacity, filter, filter_index});
+        if (local) local_layer_region_ = *local;
+        layer_work_units_ += added_work;
+        layer_needs_filter_ = layer_needs_filter_ || filter;
         queued_layer_width_ = _width;
         queued_layer_height_ = _height;
         ++layer_count_;
@@ -1448,6 +1558,11 @@ namespace GCANVAS_GL_PROFILE_NAMESPACE
             glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &parent_read_framebuffer);
             // Prepare before clearing/mutating any parent pixels. Failed
             // preparation retains the recorded commands and does not publish.
+#if defined(GCANVAS_ENABLE_SHADER_RUNTIME)
+            for (const auto& filter : layer_filter_parameters_)
+                for (std::size_t i = 0; i < filter.effect.pass_count; ++i)
+                    prepare_layer_filter(detail::layer_program_slot(filter.effect.passes[i].abi));
+#endif
             prepare_layer_target();
         }
         impl->rendering = true;
@@ -1501,6 +1616,8 @@ namespace GCANVAS_GL_PROFILE_NAMESPACE
             GLboolean parent_scissor = GL_FALSE;
             GLint parent_scissor_box[4]{};
             float opacity = 1.0f;
+            bool filter = false;
+            std::size_t filter_index = 0;
         };
         std::array<layer_scope, layer_depth_limit> layer_scopes{};
         std::size_t draw_layer_depth = 0;
@@ -1535,9 +1652,19 @@ namespace GCANVAS_GL_PROFILE_NAMESPACE
                 scope.parent_scissor = glIsEnabled(GL_SCISSOR_TEST);
                 glGetIntegerv(GL_SCISSOR_BOX, scope.parent_scissor_box);
                 scope.opacity = impl->draw_call_indices[i].layer_opacity;
+                scope.filter = impl->draw_call_indices[i].layer_filter;
+                scope.filter_index = impl->draw_call_indices[i].layer_filter_index;
                 glBindFramebuffer(GL_FRAMEBUFFER, layer_targets_[draw_layer_depth].framebuffer);
                 ++draw_layer_depth;
-                glViewport(0, 0, _width, _height);
+                if (local_layer_region_)
+                {
+                    const auto tile = local_layer_region_->allocation;
+                    // Ordinary draw vertices already use root NDC. Translating
+                    // the full-size viewport preserves the physical pixel grid.
+                    glViewport(-tile.x0, tile.y1 - _height, _width, _height);
+                }
+                else
+                    glViewport(0, 0, _width, _height);
                 glDisable(GL_SCISSOR_TEST);
                 glDisable(GL_STENCIL_TEST);
                 glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
@@ -1545,6 +1672,8 @@ namespace GCANVAS_GL_PROFILE_NAMESPACE
                 glClearStencil(0);
                 glClearColor(0.0f, 0.0f, 0.0f, 0.0f);
                 glClear(GL_COLOR_BUFFER_BIT | GL_STENCIL_BUFFER_BIT);
+                if (local_layer_region_)
+                    set_local_layer_scissor(local_layer_region_->capture);
                 glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA,
                                     GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
                 convex_mask_active = false;
@@ -1556,6 +1685,11 @@ namespace GCANVAS_GL_PROFILE_NAMESPACE
                 // Restore the immediate parent, not always the root framebuffer.
                 --draw_layer_depth;
                 const auto& scope = layer_scopes[draw_layer_depth];
+#if defined(GCANVAS_ENABLE_SHADER_RUNTIME)
+                if (scope.filter)
+                    execute_layer_filter(layer_targets_[draw_layer_depth],
+                                         layer_filter_parameters_[scope.filter_index]);
+#endif
                 const bool parent_is_layer = draw_layer_depth != 0;
                 if (parent_is_layer)
                     glBindFramebuffer(GL_FRAMEBUFFER,
@@ -1607,8 +1741,18 @@ namespace GCANVAS_GL_PROFILE_NAMESPACE
                 glUseProgram(layer_program_);
                 glUniform1i(layer_source_location_, 0);
                 glUniform1f(layer_opacity_location_, scope.opacity);
+                if (local_layer_region_)
+                {
+                    const auto tile = local_layer_region_->allocation;
+                    const auto out = local_layer_region_->output;
+                    glUniform2i(layer_origin_location_, tile.x0, _height - tile.y1);
+                    glViewport(out.x0, _height - out.y1, out.x1 - out.x0, out.y1 - out.y0);
+                }
+                else
+                    glUniform2i(layer_origin_location_, 0, 0);
                 glBindVertexArray(vertex_array_object);
                 glDrawArrays(GL_TRIANGLES, 0, 3);
+                glViewport(0, 0, _width, _height);
                 glBindTexture(GL_TEXTURE_2D, static_cast<GLuint>(previous_texture));
                 glActiveTexture(static_cast<GLenum>(previous_active));
                 glUseProgram(shaderProgram);
@@ -1831,7 +1975,14 @@ namespace GCANVAS_GL_PROFILE_NAMESPACE
                     impl->scissor_primitives[impl->draw_call_indices[i].scissor_index];
                 glDisable(GL_STENCIL_TEST);
                 glEnable(GL_SCISSOR_TEST);
-                glScissor(sp.x, sp.y, sp.width, sp.height);
+                if (local_layer_region_ && draw_layer_depth != 0U)
+                {
+                    const LayerPixelRect rect{sp.x, _height - sp.y - sp.height,
+                                              sp.x + sp.width, _height - sp.y};
+                    set_local_layer_scissor(detail::intersect_layer_rect(rect, local_layer_region_->capture));
+                }
+                else
+                    glScissor(sp.x, sp.y, sp.width, sp.height);
                 convex_mask_active = false;
             }
             else if (impl->draw_call_indices[i].type ==
@@ -1839,7 +1990,10 @@ namespace GCANVAS_GL_PROFILE_NAMESPACE
             {
                 const ContextImplGl::convex_mask_draw& mask =
                     impl->convex_mask_draws[impl->draw_call_indices[i].path_index];
-                glDisable(GL_SCISSOR_TEST);
+                if (local_layer_region_ && draw_layer_depth != 0U)
+                    set_local_layer_scissor(local_layer_region_->capture);
+                else
+                    glDisable(GL_SCISSOR_TEST);
                 glEnable(GL_STENCIL_TEST);
                 glStencilMask(clip_stencil_bit);
                 glClear(GL_STENCIL_BUFFER_BIT);
@@ -1859,7 +2013,10 @@ namespace GCANVAS_GL_PROFILE_NAMESPACE
                      ContextImplGl::draw_call_type::SCISSOR_CLEAR)
             {
                 // std::cout << i + 1 << " CALL TYPE: SCISSOR_CLEAR\n";
-                glDisable(GL_SCISSOR_TEST);
+                if (local_layer_region_ && draw_layer_depth != 0U)
+                    set_local_layer_scissor(local_layer_region_->capture);
+                else
+                    glDisable(GL_SCISSOR_TEST);
                 glDisable(GL_STENCIL_TEST);
                 convex_mask_active = false;
             }
@@ -2493,6 +2650,7 @@ namespace GCANVAS_GL_PROFILE_NAMESPACE
 #if defined(GCANVAS_ENABLE_SHADER_RUNTIME)
         image_material_draws.clear();
         image_parameter_bytes.clear();
+        layer_filter_parameters_.clear();
 #endif
         storage.clear();
         frame_images.clear();
@@ -2504,14 +2662,27 @@ namespace GCANVAS_GL_PROFILE_NAMESPACE
         scissor_primitives.clear();
         current_color_call_cnt = 0;
         current_type = ContextImplGl::UNSET;
-        layer_count_ = 0;
+        layer_count_ = layer_work_units_ = 0;
+        layer_needs_filter_ = false;
         layer_depth_ = layer_peak_depth_ = 0;
         queued_layer_width_ = queued_layer_height_ = 0;
+        local_layer_region_.reset();
     }
 
     /* ------------------------ PRIVATE IMPLEMENTATION ------------------------ */
 
     
+
+    void ContextImplGl::set_local_layer_scissor(LayerPixelRect area) const
+    {
+        const auto tile = local_layer_region_->allocation;
+        glEnable(GL_SCISSOR_TEST);
+        if (area.empty())
+            glScissor(0, 0, 0, 0);
+        else
+            glScissor(area.x0 - tile.x0, tile.y1 - area.y1,
+                      area.x1 - area.x0, area.y1 - area.y0);
+    }
 
     void ContextImplGl::destroy_layer_target(layer_target& target) noexcept
     {
@@ -2525,8 +2696,10 @@ namespace GCANVAS_GL_PROFILE_NAMESPACE
     {
         for (std::size_t i = 0; i < layer_target_count_; ++i)
             destroy_layer_target(layer_targets_[i]);
+        destroy_layer_target(layer_filter_scratch_);
         layer_target_count_ = 0;
         layer_width_ = layer_height_ = 0;
+        local_layer_pool_ = false;
     }
 
     void ContextImplGl::release_layer_target() noexcept
@@ -2537,20 +2710,154 @@ namespace GCANVAS_GL_PROFILE_NAMESPACE
         if (layer_program_ != 0)
             glDeleteProgram(layer_program_);
         layer_program_ = 0;
-        layer_source_location_ = layer_opacity_location_ = -1;
+        layer_source_location_ = layer_opacity_location_ = layer_origin_location_ = -1;
+#if defined(GCANVAS_ENABLE_SHADER_RUNTIME)
+        for (auto& filter : layer_filter_programs_)
+        {
+            if (filter.program != 0)
+                glDeleteProgram(filter.program);
+            filter = {};
+        }
+#endif
     }
+
+#if defined(GCANVAS_ENABLE_SHADER_RUNTIME)
+    void ContextImplGl::prepare_layer_filter(std::size_t program_index)
+    {
+        auto& filter = layer_filter_programs_[program_index];
+        if (filter.program != 0)
+            return;
+        const auto target = _backend == Backend::OpenGLES
+            ? shader::Target::OpenGLES300 : shader::Target::OpenGL410;
+        const auto& asset = *filter.asset;
+        const auto& plan = asset.plan(target);
+        const std::string prefix = _backend == Backend::OpenGLES
+            ? "#version 300 es\nprecision highp float;\nprecision highp int;\n"
+            : "#version 410 core\n";
+        // Native full-target coverage, existing offline fragment ABI UV.
+        // GL410 matches explicitly located stage IO by location. ESSL300
+        // uses the compiler-emitted named varying instead.
+        const auto vertex = prefix + (_backend == Backend::OpenGLES
+            ? std::string{} : std::string{"layout(location = 0) "}) + R"(out vec2 gcanvasUV;
+void main() {
+    vec2 corner = vec2(gl_VertexID == 1 ? 2.0 : 0.0,
+                       gl_VertexID == 2 ? 2.0 : 0.0);
+    gl_Position = vec4(corner * 2.0 - 1.0, 0.0, 1.0);
+    gcanvasUV = corner;
+}
+)";
+        const auto program = link_shader_program(vertex, asset.payload(target));
+        GLint sampler = -1;
+        try
+        {
+            const GLuint block = bind_uniform_block(program, plan.block.name.c_str(), plan.block.binding);
+            GLint size = 0, count = 0;
+            glGetActiveUniformBlockiv(program, block, GL_UNIFORM_BLOCK_DATA_SIZE, &size);
+            glGetProgramiv(program, GL_ACTIVE_UNIFORM_BLOCKS, &count);
+            sampler = glGetUniformLocation(program, plan.texture.combined_name.c_str());
+            if (size != static_cast<GLint>(plan.block.size) || count != 1 || sampler < 0)
+                throw std::runtime_error("Gaussian filter native binding layout mismatch: block bytes=" +
+                    std::to_string(size) + ", blocks=" + std::to_string(count) +
+                    ", sampler location=" + std::to_string(sampler));
+        }
+        catch (...)
+        {
+            glDeleteProgram(program);
+            throw;
+        }
+        filter.program = program;
+        filter.source_location = sampler;
+    }
+
+    void ContextImplGl::execute_layer_filter(layer_target& source,
+                                             const layer_filter_parameters& parameters)
+    {
+        // A child group is complete. The two replacement passes have
+        // disjoint input/output attachments; no parent clip or blend applies.
+        GLint active = 0, texture = 0, sampler = 0, uniform = 0, block = 0;
+        glGetIntegerv(GL_ACTIVE_TEXTURE, &active);
+        glActiveTexture(GL_TEXTURE0);
+        glGetIntegerv(GL_TEXTURE_BINDING_2D, &texture);
+        glGetIntegerv(GL_SAMPLER_BINDING, &sampler);
+        glGetIntegerv(GL_UNIFORM_BUFFER_BINDING, &uniform);
+        glGetIntegeri_v(GL_UNIFORM_BUFFER_BINDING, 0, &block);
+        glBindSampler(0, 0); // private textures own nearest / clamp sampling
+        glDisable(GL_SCISSOR_TEST);
+        glDisable(GL_STENCIL_TEST);
+        glDisable(GL_BLEND);
+        glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+        glViewport(0, 0, layer_width_, layer_height_);
+        glBindVertexArray(vertex_array_object);
+        glBindBufferBase(GL_UNIFORM_BUFFER, 0, image_material_buffer);
+        const auto pass = [&](const layer_target& input, const layer_target& output,
+                              const std::array<std::uint8_t, 48>& bytes, std::size_t size,
+                              std::size_t pass_index) {
+            glBindFramebuffer(GL_FRAMEBUFFER, output.framebuffer);
+            if (local_layer_region_)
+            {
+                // The output may have contained an earlier pass or a previous
+                // frame. Clear ALL texels, then restrict replacement writes.
+                glDisable(GL_SCISSOR_TEST);
+                glClearColor(0.0f, 0.0f, 0.0f, 0.0f);
+                glClear(GL_COLOR_BUFFER_BIT);
+                set_local_layer_scissor(local_layer_region_->passes[pass_index].output);
+            }
+            glBindTexture(GL_TEXTURE_2D, input.texture);
+            glBindBuffer(GL_UNIFORM_BUFFER, image_material_buffer);
+            glBufferSubData(GL_UNIFORM_BUFFER, 0, static_cast<GLsizeiptr>(size), bytes.data());
+            glDrawArrays(GL_TRIANGLES, 0, 3);
+        };
+        const auto attachment = [&](detail::LayerAttachment which) -> layer_target& {
+            return which == detail::LayerAttachment::Layer ? source : layer_filter_scratch_;
+        };
+        // Execute the admitted ordered pass IR; the layer's immutable blocks
+        // and ABI slots were prepared before touching the parent target.
+        for (std::size_t i = 0; i < parameters.effect.pass_count; ++i)
+        {
+            const auto& operation = parameters.effect.passes[i];
+            const auto& filter = layer_filter_programs_[detail::layer_program_slot(operation.abi)];
+            glUseProgram(filter.program);
+            glUniform1i(filter.source_location, 0);
+            pass(attachment(operation.input), attachment(operation.output),
+                 parameters.blocks[operation.parameter_slot], detail::layer_filter_block_bytes(operation.abi), i);
+        }
+        // Same-context ordered rendering and texture reads; no CPU wait.
+        glBindTexture(GL_TEXTURE_2D, static_cast<GLuint>(texture));
+        glBindSampler(0, static_cast<GLuint>(sampler));
+        glActiveTexture(static_cast<GLenum>(active));
+        glBindBufferBase(GL_UNIFORM_BUFFER, 0, static_cast<GLuint>(block));
+        glBindBuffer(GL_UNIFORM_BUFFER, static_cast<GLuint>(uniform));
+        glEnable(GL_BLEND);
+        // LAYER_END restores parent target, scissor/stencil, program and blend.
+    }
+#endif
 
     void ContextImplGl::prepare_layer_target()
     {
+        const int width = local_layer_region_
+            ? local_layer_region_->allocation.x1 - local_layer_region_->allocation.x0 : _width;
+        const int height = local_layer_region_
+            ? local_layer_region_->allocation.y1 - local_layer_region_->allocation.y0 : _height;
         const bool extent_changed = layer_target_count_ != 0 &&
-            (layer_width_ != _width || layer_height_ != _height);
-        if (!extent_changed && layer_target_count_ >= layer_peak_depth_)
+            (layer_width_ != width || layer_height_ != height);
+        if (local_layer_region_)
+        {
+            GLint viewport_dims[2]{};
+            glGetIntegerv(GL_MAX_VIEWPORT_DIMS, viewport_dims);
+            if (_width > viewport_dims[0] || _height > viewport_dims[1])
+                throw std::length_error("Local layer root viewport exceeds device dimensions");
+        }
+        if (!extent_changed && layer_target_count_ >= layer_peak_depth_ &&
+            (!layer_needs_filter_ || layer_filter_scratch_.framebuffer != 0))
+        {
+            local_layer_pool_ = local_layer_region_.has_value();
             return;
+        }
         GLint max_texture = 0, max_renderbuffer = 0;
         glGetIntegerv(GL_MAX_TEXTURE_SIZE, &max_texture);
         glGetIntegerv(GL_MAX_RENDERBUFFER_SIZE, &max_renderbuffer);
-        if (_width > max_texture || _height > max_texture ||
-            _width > max_renderbuffer || _height > max_renderbuffer)
+        if (width > max_texture || height > max_texture ||
+            width > max_renderbuffer || height > max_renderbuffer)
             throw std::length_error("Layer exceeds device target dimensions");
 
         if (extent_changed)
@@ -2584,13 +2891,12 @@ namespace GCANVAS_GL_PROFILE_NAMESPACE
             glBindBuffer(GL_PIXEL_UNPACK_BUFFER, static_cast<GLuint>(unpack));
         };
         std::array<layer_target, layer_depth_limit> candidates{};
+        layer_target candidate_scratch{};
         GLuint candidate_program = 0;
-        GLint candidate_source = -1, candidate_opacity = -1;
+        GLint candidate_source = -1, candidate_opacity = -1, candidate_origin = -1;
         try
         {
-            for (std::size_t i = layer_target_count_; i < layer_peak_depth_; ++i)
-            {
-                auto& target = candidates[i];
+            const auto allocate = [&](layer_target& target) {
                 glGenFramebuffers(1, &target.framebuffer);
                 glGenTextures(1, &target.texture);
                 glGenRenderbuffers(1, &target.stencil);
@@ -2599,7 +2905,7 @@ namespace GCANVAS_GL_PROFILE_NAMESPACE
                 glBindFramebuffer(GL_FRAMEBUFFER, target.framebuffer);
                 glBindTexture(GL_TEXTURE_2D, target.texture);
                 glBindBuffer(GL_PIXEL_UNPACK_BUFFER, 0);
-                glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, _width, _height, 0,
+                glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, width, height, 0,
                              GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
                 glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
                 glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
@@ -2608,12 +2914,16 @@ namespace GCANVAS_GL_PROFILE_NAMESPACE
                 glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0,
                                        GL_TEXTURE_2D, target.texture, 0);
                 glBindRenderbuffer(GL_RENDERBUFFER, target.stencil);
-                glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH24_STENCIL8, _width, _height);
+                glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH24_STENCIL8, width, height);
                 glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT,
                                           GL_RENDERBUFFER, target.stencil);
                 if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE)
                     throw std::runtime_error("Layer target framebuffer incomplete");
-            }
+            };
+            for (std::size_t i = layer_target_count_; i < layer_peak_depth_; ++i)
+                allocate(candidates[i]);
+            if (layer_needs_filter_ && layer_filter_scratch_.framebuffer == 0)
+                allocate(candidate_scratch);
 
             if (layer_program_ == 0)
             {
@@ -2630,15 +2940,17 @@ void main() {
                 const std::string fragment = prefix + R"(
 uniform sampler2D layerSource;
 uniform float groupOpacity;
+uniform ivec2 layerOrigin;
 out vec4 fragmentColor;
 void main() {
-    fragmentColor = texelFetch(layerSource, ivec2(gl_FragCoord.xy), 0) * groupOpacity;
+    fragmentColor = texelFetch(layerSource, ivec2(gl_FragCoord.xy) - layerOrigin, 0) * groupOpacity;
 }
 )";
                 candidate_program = link_shader_program(vertex, fragment);
                 candidate_source = glGetUniformLocation(candidate_program, "layerSource");
                 candidate_opacity = glGetUniformLocation(candidate_program, "groupOpacity");
-                if (candidate_source < 0 || candidate_opacity < 0)
+                candidate_origin = glGetUniformLocation(candidate_program, "layerOrigin");
+                if (candidate_source < 0 || candidate_opacity < 0 || candidate_origin < 0)
                     throw std::runtime_error("Layer composite uniforms unavailable");
             }
         }
@@ -2647,6 +2959,7 @@ void main() {
             restore_bindings();
             for (auto& target : candidates)
                 destroy_layer_target(target);
+            destroy_layer_target(candidate_scratch);
             if (candidate_program != 0)
                 glDeleteProgram(candidate_program);
             throw;
@@ -2654,14 +2967,18 @@ void main() {
         restore_bindings();
         for (std::size_t i = layer_target_count_; i < layer_peak_depth_; ++i)
             layer_targets_[i] = candidates[i];
-        layer_target_count_ = layer_peak_depth_;
-        layer_width_ = _width;
-        layer_height_ = _height;
+        layer_target_count_ = (std::max)(layer_target_count_, layer_peak_depth_);
+        if (candidate_scratch.framebuffer != 0)
+            layer_filter_scratch_ = candidate_scratch;
+        layer_width_ = width;
+        layer_height_ = height;
+        local_layer_pool_ = local_layer_region_.has_value();
         if (candidate_program != 0)
         {
             layer_program_ = candidate_program;
             layer_source_location_ = candidate_source;
             layer_opacity_location_ = candidate_opacity;
+            layer_origin_location_ = candidate_origin;
         }
     }
 

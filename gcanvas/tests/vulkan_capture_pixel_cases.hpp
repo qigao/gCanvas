@@ -5,12 +5,14 @@
 #if defined(GCANVAS_ENABLE_SHADER_RUNTIME)
 #include <gcanvas/shader_assets.hpp>
 #include <gcanvas/generated/color_matrix_parameters.hpp>
+#include "variable_gaussian_cases.hpp"
 #endif
 
 #include <array>
 #include <cmath>
 #include <cstring>
 #include <memory>
+#include <iostream>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -297,6 +299,122 @@ inline void verify_vulkan_layer_pixels(VulkanCaptureFixture& fixture)
     VulkanCaptureFixture::expect(pixels, 5, 26, {64, 64, 64, 64});
 }
 
+inline void verify_vulkan_gaussian_pixels(VulkanCaptureFixture& fixture)
+{
+    auto& canvas = *fixture.canvas;
+    const auto& asset = shader::gaussian5_asset();
+    bool wrong_profile = false;
+    try { canvas.begin_gaussian_layer(1.0f, shader::color_matrix_asset()); }
+    catch (const std::invalid_argument&) { wrong_profile = true; }
+    if (!wrong_profile)
+        throw std::runtime_error("ordinary image shader accepted as Vulkan Gaussian layer");
+
+    // Independent associated-color convolution, quantized at each UNORM8
+    // attachment. Compare every channel of every external target pixel.
+    constexpr int extent = VulkanCaptureFixture::extent;
+    using Pixel = std::array<int, 4>;
+    using Frame = std::array<Pixel, extent * extent>;
+    Frame source{}, horizontal{}, vertical{};
+    std::array<double, 5> weights{};
+    double sum = 0.0;
+    for (int k = -2; k <= 2; ++k)
+        sum += weights[k + 2] = std::exp(-0.5 * k * k);
+    for (auto& w : weights) w /= sum;
+    for (int y = 0; y < extent; ++y)
+        for (int x = 0; x < extent; ++x)
+        {
+            const bool red = x < 18 && y >= 4 && y < 20;
+            const bool blue = x >= 10 && x < 26 && y >= 4 && y < 20;
+            source[y * extent + x] = blue
+                ? (red ? Pixel{64, 0, 128, 192} : Pixel{0, 0, 128, 128})
+                : (red ? Pixel{128, 0, 0, 128} : Pixel{});
+        }
+    const auto pass = [&](const Frame& input, Frame& output, bool horizontal_axis)
+    {
+        for (int y = 0; y < extent; ++y)
+            for (int x = 0; x < extent; ++x)
+                for (int c = 0; c < 4; ++c)
+                {
+                    double value = 0.0;
+                    for (int k = -2; k <= 2; ++k)
+                    {
+                        const int sx = x + (horizontal_axis ? k : 0);
+                        const int sy = y + (horizontal_axis ? 0 : k);
+                        if (sx >= 0 && sx < extent && sy >= 0 && sy < extent)
+                            value += weights[k + 2] * input[sy * extent + sx][c];
+                    }
+                    output[y * extent + x][c] = static_cast<int>(std::lround(value));
+                }
+    };
+    pass(source, horizontal, true);
+    pass(horizontal, vertical, false);
+    canvas.set_clear_color(color(0, 0, 0, 0));
+    canvas.set_rect_mask(0, 0, 25, 24);
+    canvas.begin_gaussian_layer(0.5f, asset);
+    canvas.set_fill_color(color(255, 0, 0, 128));
+    canvas.fill_rect(0, 4, 18, 16);
+    canvas.set_fill_color(color(0, 0, 255, 128));
+    canvas.fill_rect(10, 4, 16, 16);
+    canvas.end_layer();
+    canvas.set_fill_color(color(0, 255, 0, 255));
+    canvas.fill_rect(10, 10, 2, 2);
+    canvas.remove_rect_mask();
+    auto pixels = fixture.render();
+    for (int y = 0; y < extent; ++y)
+        for (int x = 0; x < extent; ++x)
+        {
+            Pixel expected{};
+            if (x < 25 && y < 24)
+                for (int c = 0; c < 4; ++c)
+                    expected[c] = static_cast<int>(std::lround(vertical[y * extent + x][c] * 0.5));
+            if (x >= 10 && x < 12 && y >= 10 && y < 12)
+                expected = {0, 255, 0, 255};
+            VulkanCaptureFixture::expect(pixels, x, y, expected);
+        }
+
+    // Nested Gaussian groups reuse the same scratch in ordered passes. A
+    // second empty filtered sibling must not retain the old scratch color.
+    canvas.begin_gaussian_layer(0.5f, asset);
+    canvas.begin_gaussian_layer(1.0f, asset);
+    canvas.set_fill_color(color(255, 255, 255, 255));
+    canvas.fill_rect(4, 4, 16, 16);
+    canvas.end_layer();
+    canvas.end_layer();
+    canvas.begin_gaussian_layer(1.0f, asset);
+    canvas.end_layer();
+    pixels = fixture.render();
+    VulkanCaptureFixture::expect(pixels, 12, 12, {128,128,128,128});
+    VulkanCaptureFixture::expect(pixels, 27, 27, {0,0,0,0});
+}
+
+inline void verify_vulkan_gaussian_budgets(VulkanCaptureFixture& fixture)
+{
+    const auto& asset = shader::gaussian5_asset();
+    for (int kind = 0; kind < 2; ++kind)
+    {
+        ResourceLimits limits;
+        limits.max_layer_pixels = (kind == 0 ? 1U : 3U) *
+            VulkanCaptureFixture::extent * VulkanCaptureFixture::extent;
+        limits.max_layer_work_pixels = (kind == 1 ? 2U : 4U) *
+            VulkanCaptureFixture::extent * VulkanCaptureFixture::extent;
+        fixture.create(TargetAlphaMode::PremultipliedSourceOver, limits);
+        auto& canvas = *fixture.canvas;
+        bool rejected = false;
+        try { canvas.begin_gaussian_layer(1.0f, asset); }
+        catch (const std::length_error&) { rejected = true; }
+        if (!rejected)
+            throw std::runtime_error("Vulkan Gaussian scratch/work budget not enforced");
+        canvas.set_clear_color(color(0,0,0,0));
+        canvas.begin_layer(1.0f);
+        canvas.set_fill_color(color(255,0,0,255));
+        canvas.fill_rect(2,2,8,8);
+        canvas.end_layer();
+        const auto pixels = fixture.render();
+        VulkanCaptureFixture::expect(pixels,5,5,{255,0,0,255});
+        fixture.canvas.reset();
+    }
+}
+
 inline void verify_vulkan_layer_budgets(VulkanCaptureFixture& fixture)
 {
     // New contexts test each independent admission limit; no private GPU
@@ -382,6 +500,7 @@ inline void verify_vulkan_capture_pixels()
             fixture.target.final_access_mask = VK_ACCESS_TRANSFER_READ_BIT;
 #if defined(GCANVAS_ENABLE_SHADER_RUNTIME)
             verify_vulkan_layer_pixels(fixture);
+            verify_vulkan_gaussian_pixels(fixture);
 #endif
         }
         fixture.canvas.reset();
@@ -389,6 +508,33 @@ inline void verify_vulkan_capture_pixels()
 
 #if defined(GCANVAS_ENABLE_SHADER_RUNTIME)
     verify_vulkan_layer_budgets(fixture);
+    verify_vulkan_gaussian_budgets(fixture);
+    {
+        const auto& asset = shader::gaussian17_asset();
+        ResourceLimits limits;
+        limits.max_layer_work_pixels = 74U * VulkanCaptureFixture::extent * VulkanCaptureFixture::extent;
+        fixture.create(TargetAlphaMode::PremultipliedSourceOver, limits);
+        verify_variable_gaussian_frames(*fixture.canvas, asset, [&] {
+            return fixture.render();
+        }, VulkanCaptureFixture::expect);
+        fixture.canvas.reset();
+        limits.max_layer_depth = 1U;
+        limits.max_layer_pixels = 2U * VulkanCaptureFixture::extent * VulkanCaptureFixture::extent;
+        limits.max_layer_work_pixels = 73U * VulkanCaptureFixture::extent * VulkanCaptureFixture::extent;
+        fixture.create(TargetAlphaMode::PremultipliedSourceOver, limits);
+        verify_effect_chain_frames(*fixture.canvas, [&] {
+            return fixture.render();
+        }, VulkanCaptureFixture::expect);
+        fixture.canvas.reset();
+    }
+    verify_local_effect_frames(
+        [&](ResourceLimits limits) -> Context& {
+            fixture.create(TargetAlphaMode::PremultipliedSourceOver, limits);
+            return *fixture.canvas;
+        },
+        [&] { fixture.canvas.reset(); },
+        [&](Context&) { return fixture.render(); }, false);
+    std::cout << "Vulkan external local effect-chain full-frame RGBA / halo / clip / budget PASS\n";
 #endif
     fixture.target.format = VK_FORMAT_R8G8B8A8_SRGB;
     bool rejected_format = false;

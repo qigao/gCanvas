@@ -12,6 +12,7 @@
 #include "gcanvas/gcanvas.hpp"
 #include "gcanvas/font.hpp"
 #include "gcanvas/image.hpp"
+#include "gcanvas/layer_effect.hpp"
 #include "gcanvas/paint.hpp"
 #include "gcanvas/path.hpp"
 #include "gcanvas/transform.hpp"
@@ -91,6 +92,18 @@ namespace gcanvas
         std::size_t max_pixels = 0;       // all retained frame slots
         std::size_t max_work_pixels = 0;  // one frame
         std::size_t frame_slots = 1;
+        // Per-slot retained depth/scratch at the current physical extent.
+        // max_pixels is the raw total budget, including these allocations.
+        std::size_t retained_depth = 0;
+        std::size_t retained_scratch = 0;
+        bool gaussian5 = false;
+        bool gaussian17 = false; // explicit variable-weight associated filter
+        std::size_t max_effect_stages = 0; // ordered separable stages per layer
+        // First local profile: one top-level local effect per frame.
+        bool local_effect_layers = false;
+        // Actual retained local color + stencil target pixels across slots,
+        // including scratch. Nominal payload, not driver allocation bytes.
+        std::size_t retained_local_pixels = 0;
     };
 
     class GCANVAS_API Context
@@ -386,6 +399,31 @@ namespace gcanvas
         // explicitly. No CPU readback or ordinary Image exposure.
         virtual LayerLimits layer_limits() const noexcept { return {}; }
         virtual void begin_layer(float opacity);
+#if defined(GCANVAS_ENABLE_SHADER_RUNTIME)
+        // GL/GLES/Vulkan: a trusted offline gaussian5 filter asset
+        // (portable-layer-filter-v1) is copied into Context ownership. The
+        // two physical-pixel axis passes precede associated group composition.
+        // One immutable asset identity per admitted Gaussian ABI per Context;
+        // fixed and variable filters can coexist. Unsupported targets reject.
+        virtual void begin_gaussian_layer(float opacity, const ShaderAsset& asset);
+        // Bounded variable Gaussian17. Physical radius 0..8, sigma [0.25,8].
+        // GL/GLES/Vulkan accept the trusted offline asset explicitly; parameters are
+        // snapshotted per group. Unsupported backends reject, without fallback.
+        virtual void begin_gaussian_layer(float opacity, const ShaderAsset& asset,
+                                          int radius, double sigma);
+        // Capture once, execute 1..max_effect_stages in order, composite once.
+        // No stage-level opacity, backdrop read, fallback or arbitrary ABI.
+        virtual void begin_effect_layer(float opacity, const LayerEffectStage* stages,
+                                        std::size_t count);
+        // Explicit conservative physical source support and requested output.
+        // Caller promises source contains all nonzero captured paint; drawing
+        // is restricted to the required capture. The parent clip applies only
+        // to composition. No empty output, other layer in this frame, or
+        // custom image Material is admitted by the initial local profile.
+        virtual void begin_local_effect_layer(float opacity, const LayerEffectStage* stages,
+                                              std::size_t count, LayerPixelRect source,
+                                              LayerPixelRect requested_output);
+#endif
         virtual void end_layer();
 
         virtual void draw_frame() = 0;

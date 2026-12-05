@@ -8,8 +8,13 @@
 #include <stdexcept>
 
 #include "../../resources.hpp"
+#include "../../layer_region_plan.hpp"
 #include "../../path_tessellator.hpp"
 #include "../../utf8.hpp"
+#ifdef GCANVAS_ENABLE_SHADER_RUNTIME
+#include "../../gaussian_kernel.hpp"
+#include "../../layer_filter_contract.hpp"
+#endif
 #include "font_impl_vulkan.hpp"
 #include "vulkan_shared_info.hpp"
 
@@ -951,13 +956,99 @@ namespace gcanvas
     }
 
 #ifdef GCANVAS_ENABLE_SHADER_RUNTIME
+    VkExtent2D ContextImplVulkan::layer_extent(const detail::LayerRegionPlan* local) const noexcept
+    {
+        if (!local) return swapchainExtent;
+        return {static_cast<std::uint32_t>(local->allocation.x1-local->allocation.x0),
+                static_cast<std::uint32_t>(local->allocation.y1-local->allocation.y0)};
+    }
+
+    std::size_t ContextImplVulkan::retained_layer_pixels(const frame_resources& frame) noexcept
+    {
+        // Admission bounds the actual pool before allocation.
+        return static_cast<std::size_t>(frame.layer_extent.width) * frame.layer_extent.height *
+            (frame.layer_target_count + (frame.layer_filter_scratch.framebuffer ? 1U : 0U));
+    }
+
     void ContextImplVulkan::begin_layer(float opacity)
+    {
+        begin_layer_impl(opacity, false, 1U);
+    }
+
+    void ContextImplVulkan::begin_gaussian_layer(float opacity, const ShaderAsset& asset)
+    {
+        const LayerEffectStage stage{LayerFilterAbi::Gaussian5, &asset};
+        begin_effect_layer(opacity, &stage, 1U);
+    }
+
+    void ContextImplVulkan::begin_gaussian_layer(float opacity, const ShaderAsset& asset,
+                                              int radius, double sigma)
+    {
+        const LayerEffectStage stage{LayerFilterAbi::Gaussian17, &asset, radius, sigma};
+        begin_effect_layer(opacity, &stage, 1U);
+    }
+
+    void ContextImplVulkan::begin_effect_layer(float opacity, const LayerEffectStage* stages,
+                                               std::size_t count)
+    {
+        record_effect_layer(opacity, stages, count, nullptr, nullptr);
+    }
+
+    void ContextImplVulkan::begin_local_effect_layer(float opacity, const LayerEffectStage* stages,
+                                                     std::size_t count, LayerPixelRect source,
+                                                     LayerPixelRect requested_output)
+    {
+        record_effect_layer(opacity, stages, count, &source, &requested_output);
+    }
+
+    void ContextImplVulkan::record_effect_layer(float opacity, const LayerEffectStage* stages,
+                                                std::size_t count, const LayerPixelRect* source,
+                                                const LayerPixelRect* requested)
+    {
+        shader_runtime_->require_owner_thread();
+        if (local_layer_region_ || (source && layer_count_ != 0U))
+            throw std::logic_error("Local effect requires the only layer in its frame");
+        std::array<const ShaderAsset*, 2> pinned{};
+        for (std::size_t i = 0; i < pinned.size(); ++i)
+            if (layer_filter_programs_[i].asset)
+                pinned[i] = &*layer_filter_programs_[i].asset;
+        const auto admitted = detail::admit_layer_effect(stages, count, shader::Target::Vulkan, pinned);
+        detail::LayerRegionPlan local{};
+        if (source)
+        {
+            if (!detail::plan_layer_regions(admitted.plan, _width, _height, *source, *requested, local))
+                throw std::invalid_argument("Invalid or overflowing local layer region");
+            if (local.output.empty() || local.capture.empty())
+                throw std::invalid_argument("Local layer requires a nonempty contribution");
+        }
+        const auto index = layer_filter_weights_.size();
+        layer_filter_weights_.push_back({admitted.weights, admitted.plan});
+        try
+        {
+            const auto work = admitted.cost.work_units + (source ? admitted.plan.pass_count : 0U);
+            begin_layer_impl(opacity, true, work, index, source ? &local : nullptr);
+        }
+        catch (...)
+        {
+            layer_filter_weights_.pop_back();
+            throw;
+        }
+        for (std::size_t i = 0; i < pinned.size(); ++i)
+            if (!pinned[i] && admitted.assets[i])
+                layer_filter_programs_[i].asset.emplace(*admitted.assets[i]);
+    }
+
+    void ContextImplVulkan::begin_layer_impl(float opacity, bool filter,
+                                             std::size_t added_work, std::size_t filter_index,
+                                             const detail::LayerRegionPlan* local)
     {
         shader_runtime_->require_owner_thread();
         if (external_target_ && target_alpha_ != TargetAlphaMode::PremultipliedSourceOver)
             throw std::logic_error("Vulkan external layers require a premultiplied target");
         if (rendering || headless || _width <= 0 || _height <= 0)
             throw std::logic_error("Vulkan layer requires an idle, nonempty target");
+        if (local_layer_region_ || (local && layer_count_ != 0U))
+            throw std::logic_error("Local effect requires the only layer in its frame");
         if (selectedImageFormat != VK_FORMAT_R8G8B8A8_UNORM &&
             selectedImageFormat != VK_FORMAT_B8G8R8A8_UNORM)
             throw std::logic_error("Vulkan layer requires linear RGBA8/BGRA8 target format");
@@ -966,19 +1057,42 @@ namespace gcanvas
         if (layer_depth_ >= layer_depth_limit ||
             layer_depth_ >= _resource_limits.max_layer_depth)
             throw std::length_error("Vulkan layer depth exceeded");
-        const auto width = static_cast<std::size_t>(_width);
-        const auto height = static_cast<std::size_t>(_height);
-        if (width == 0 || height == 0 || width > _resource_limits.max_layer_pixels / height)
-            throw std::length_error("Vulkan layer target pixel budget exceeded");
-        const auto pixels = width * height;
         // Reserve the aggregate bound across both managed in-flight slots.
         // External targets retain a single slot. Avoid multiplication overflow.
         const auto slot_count = external_target_ ? 1U : frames_in_flight;
-        if (layer_depth_ + 1U > _resource_limits.max_layer_pixels / pixels / slot_count)
-            throw std::length_error("Vulkan aggregate layer target pixel budget exceeded");
+        const auto extent = layer_extent(local);
+        std::size_t peak = (std::max)(layer_peak_depth_, layer_depth_ + 1U);
+        bool scratch = filter || layer_needs_filter_;
+        for (const auto& frame : frameResources)
+            if (frame.layer_extent.width == extent.width && frame.layer_extent.height == extent.height)
+            {
+                peak = (std::max)(peak, frame.layer_target_count);
+                scratch = scratch || frame.layer_filter_scratch.framebuffer != VK_NULL_HANDLE;
+            }
+        const auto budget = detail::check_full_layer_budget(static_cast<int>(extent.width),
+            static_cast<int>(extent.height), peak, scratch, slot_count, layer_work_units_,
+            added_work, _resource_limits.max_layer_pixels, _resource_limits.max_layer_work_pixels);
+        if (budget == detail::LayerFrameBudget::Target)
+            throw std::length_error("Vulkan layer target pixel budget exceeded");
+        if (budget == detail::LayerFrameBudget::Retained)
+            throw std::length_error("Vulkan aggregate layer/filter target pixel budget exceeded");
+        // The active slot will retire its old extent after completion, before
+        // allocation. Other slots may still be in flight: reserve at least
+        // their actual retained pixels, as well as the projected per-slot pool.
+        const auto projected = static_cast<std::size_t>(extent.width) * extent.height *
+                               (peak + (scratch ? 1U : 0U));
+        std::size_t reserved = 0;
+        const auto active_slot = external_target_ ? 0U : currentFrame;
+        for (std::size_t i = 0; i < slot_count; ++i)
+        {
+            const auto pixels = i == active_slot ? projected
+                : (std::max)(projected, retained_layer_pixels(frameResources[i]));
+            if (pixels > _resource_limits.max_layer_pixels - reserved)
+                throw std::length_error("Vulkan mixed-extent retained layer budget exceeded");
+            reserved += pixels;
+        }
         if (layer_count_ >= _resource_limits.max_layers_per_frame ||
-            layer_count_ >= uniform_rect_capacity ||
-            layer_count_ >= _resource_limits.max_layer_work_pixels / pixels)
+            layer_count_ >= uniform_rect_capacity || budget == detail::LayerFrameBudget::Work)
             throw std::length_error("Vulkan layer frame work/count budget exceeded");
 
         // Reserve both command records before publishing either. A layer
@@ -986,13 +1100,16 @@ namespace gcanvas
         draw_sequence_chain.reserve(draw_sequence_chain.size() + 1U);
         layer_boundaries_.reserve(layer_boundaries_.size() + 1U);
         const auto first = static_cast<std::uint32_t>(storage.size());
-        layer_scopes_[layer_depth_] = {draw_sequence_chain.back(), opacity};
+        layer_scopes_[layer_depth_] = {draw_sequence_chain.back(), opacity, filter, filter_index};
         layer_boundaries_.push_back({draw_sequence_chain.size(), first,
-                                     layer_depth_, true});
+                                     layer_depth_, true, filter, filter_index});
         draw_sequence_chain.push_back({static_cast<int>(first),
                                        {{0, 0}, {static_cast<std::uint32_t>(_width),
                                                   static_cast<std::uint32_t>(_height)}}});
+        if (local) local_layer_region_ = *local;
         ++layer_count_;
+        layer_work_units_ += added_work;
+        layer_needs_filter_ = layer_needs_filter_ || filter;
         ++layer_depth_;
         layer_peak_depth_ = (std::max)(layer_peak_depth_, layer_depth_);
     }
@@ -1007,7 +1124,11 @@ namespace gcanvas
         const auto depth = layer_depth_ - 1U;
         const auto scope = layer_scopes_[depth];
         const auto instance = enqueue_layer_composite(scope.opacity, depth);
-        layer_boundaries_.push_back({draw_sequence_chain.size(), instance, depth, false});
+        // Local filtering owns a private full-tile quad immediately before
+        // the output composite. Neither is drawn by the capture sequence.
+        const auto terminal = local_layer_region_ ? instance - 1U : instance;
+        layer_boundaries_.push_back({draw_sequence_chain.size(), terminal, depth, false,
+                                     scope.filter, scope.filter_index});
         auto resumed = scope.parent_clip;
         resumed.start_index = static_cast<int>(instance);
         draw_sequence_chain.push_back(resumed);
@@ -1284,6 +1405,10 @@ namespace gcanvas
         {
             return;
         }
+#ifdef GCANVAS_ENABLE_SHADER_RUNTIME
+        if (!layer_boundaries_.empty())
+            throw std::logic_error("Cannot change presentation policy with a recorded Vulkan layer frame");
+#endif
         _vsync = enabled;
         if (!headless)
         {
@@ -2772,20 +2897,28 @@ namespace gcanvas
                                                    std::size_t first_sequence,
                                                    std::size_t end_sequence,
                                                    std::uint32_t terminal_instance,
-                                                   TargetAlphaMode mode)
+                                                   TargetAlphaMode mode,
+                                                   const detail::LayerRegionPlan* local)
     {
         const auto& active = legacy_pipelines(mode);
         VkViewport viewport{};
         viewport.width = static_cast<float>(_width);
         viewport.height = static_cast<float>(_height);
         viewport.maxDepth = 1.0f;
+        if (local)
+        {
+            viewport.x = -static_cast<float>(local->allocation.x0);
+            viewport.y = -static_cast<float>(local->allocation.y0);
+        }
 
         VkClearAttachment clear_stencil{};
         clear_stencil.aspectMask = VK_IMAGE_ASPECT_STENCIL_BIT;
         clear_stencil.clearValue.depthStencil = {1.0f, 0};
         VkClearRect clear_rect{};
-        clear_rect.rect.extent = {static_cast<std::uint32_t>(_width),
-                                  static_cast<std::uint32_t>(_height)};
+        clear_rect.rect.extent = local
+            ? VkExtent2D{static_cast<std::uint32_t>(local->allocation.x1-local->allocation.x0),
+                         static_cast<std::uint32_t>(local->allocation.y1-local->allocation.y0)}
+            : VkExtent2D{static_cast<std::uint32_t>(_width), static_cast<std::uint32_t>(_height)};
         clear_rect.layerCount = 1;
 
         for (std::size_t sequence_index = first_sequence; sequence_index < end_sequence;
@@ -2804,7 +2937,19 @@ namespace gcanvas
             }
 
             vkCmdSetViewport(command_buffer, 0, 1, &viewport);
-            vkCmdSetScissor(command_buffer, 0, 1, &sequence.scissor);
+            auto scissor = sequence.scissor;
+            if (local)
+            {
+                const LayerPixelRect rect{scissor.offset.x, scissor.offset.y,
+                    scissor.offset.x + static_cast<int>(scissor.extent.width),
+                    scissor.offset.y + static_cast<int>(scissor.extent.height)};
+                const auto area = detail::intersect_layer_rect(rect, local->capture);
+                scissor = area.empty() ? VkRect2D{{0,0},{0,0}} : VkRect2D{
+                    {area.x0-local->allocation.x0, area.y0-local->allocation.y0},
+                    {static_cast<std::uint32_t>(area.x1-area.x0),
+                     static_cast<std::uint32_t>(area.y1-area.y0)}};
+            }
+            vkCmdSetScissor(command_buffer, 0, 1, &scissor);
             vkCmdBindIndexBuffer(command_buffer, indexBuffer, 0, VK_INDEX_TYPE_UINT32);
             vkCmdBindDescriptorSets(command_buffer, VK_PIPELINE_BIND_POINT_GRAPHICS,
                                     pipelineLayout, 0, 1, &descriptor_set, 0, nullptr);
@@ -3188,7 +3333,10 @@ namespace gcanvas
         material_image_draws_.clear();
         material_parameters_.clear();
         layer_boundaries_.clear();
-        layer_depth_ = layer_peak_depth_ = layer_count_ = 0;
+        layer_filter_weights_.clear();
+        layer_depth_ = layer_peak_depth_ = layer_count_ = layer_work_units_ = 0;
+        layer_needs_filter_ = false;
+        local_layer_region_.reset();
 #endif
         storage.clear();
         path_draws.clear();

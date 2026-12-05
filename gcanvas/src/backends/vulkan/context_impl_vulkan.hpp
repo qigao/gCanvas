@@ -11,6 +11,7 @@
 #include "gcanvas/backends/vulkan.hpp"
 #include "gcanvas/color.hpp"
 #include "gcanvas/context.hpp"
+#include "../../layer_region_plan.hpp"
 #include "gcanvas/vec2.hpp"
 #include "image_impl_vulkan.hpp"
 #include "vertex.hpp"
@@ -19,7 +20,9 @@
 
 #ifdef GCANVAS_ENABLE_SHADER_RUNTIME
 #include "../../shader_runtime.hpp"
+#include "../../layer_effect_plan.hpp"
 #include <map>
+#include <optional>
 #include <tuple>
 #include <utility>
 #endif
@@ -127,6 +130,13 @@ namespace gcanvas
             std::map<ImageImplVulkan*, VkDescriptorSet> image_sets;
             std::array<layer_target, layer_depth_limit> layer_targets{};
             std::size_t layer_target_count = 0;
+            VkExtent2D layer_extent{};
+            bool local_layer_pool = false;
+            layer_target layer_filter_scratch{};
+            // One descriptor per admitted ABI, with its exact block range.
+            std::array<VkDescriptorSet, 2> layer_filter_material_sets{};
+            // One dynamic offset per pass, backed by this completed slot's UBO.
+            std::vector<std::array<std::uint32_t, detail::kMaxLayerFragmentPasses>> layer_filter_offsets;
 #endif
         };
 
@@ -174,6 +184,8 @@ namespace gcanvas
         {
             draw_sequence parent_clip{};
             float opacity = 1.0f;
+            bool filter = false;
+            std::size_t filter_index = 0;
         };
         struct layer_boundary
         {
@@ -181,10 +193,40 @@ namespace gcanvas
             std::uint32_t instance;
             std::size_t target;
             bool begin;
+            bool filter;
+            std::size_t filter_index = 0;
         };
         std::array<layer_scope, layer_depth_limit> layer_scopes_{};
         std::vector<layer_boundary> layer_boundaries_;
         std::size_t layer_depth_ = 0, layer_peak_depth_ = 0, layer_count_ = 0;
+        std::size_t layer_work_units_ = 0;
+        bool layer_needs_filter_ = false;
+        std::optional<detail::LayerRegionPlan> local_layer_region_;
+        struct layer_filter_program
+        {
+            std::optional<ShaderAsset> asset;
+            VkPipeline pipeline = VK_NULL_HANDLE;
+        };
+        // Exactly two pinned semantic ABI slots, independent of frame slots.
+        std::array<layer_filter_program, 2> layer_filter_programs_{};
+        struct layer_filter_snapshot
+        {
+            std::array<std::array<float, 9>, kMaxLayerEffectStages> weights{};
+            detail::LayerEffectPlan effect;
+        };
+        // Native normalized weights copied at enqueue; fixed Gaussian5
+        // uses a placeholder entry. Axis steps are packed at submission.
+        std::vector<layer_filter_snapshot> layer_filter_weights_;
+        void begin_layer_impl(float opacity, bool filter, std::size_t work,
+                              std::size_t filter_index = 0,
+                              const detail::LayerRegionPlan* local = nullptr);
+        void record_effect_layer(float opacity, const LayerEffectStage* stages,
+                                 std::size_t count, const LayerPixelRect* source,
+                                 const LayerPixelRect* requested);
+        VkExtent2D layer_extent(const detail::LayerRegionPlan* local) const noexcept;
+        static std::size_t retained_layer_pixels(const frame_resources& frame) noexcept;
+        static void release_layer_slot(frame_resources& frame) noexcept;
+        void prepare_layer_filter_pipeline(std::size_t program_index);
         VkRenderPass layer_clear_pass_ = VK_NULL_HANDLE;
         VkRenderPass layer_resume_pass_ = VK_NULL_HANDLE;
         VkSampler layer_sampler_ = VK_NULL_HANDLE;
@@ -376,11 +418,34 @@ namespace gcanvas
             auto count = _resource_limits.max_layers_per_frame;
             if (count > uniform_rect_capacity) count = uniform_rect_capacity;
             if (count > _resource_limits.max_material_draws) count = _resource_limits.max_material_draws;
+            std::size_t retained_depth = 0, local_pixels = 0;
+            bool scratch = false;
+            for (const auto& frame : frameResources)
+            {
+                if (frame.local_layer_pool)
+                    local_pixels += retained_layer_pixels(frame);
+                if (frame.layer_extent.width == swapchainExtent.width &&
+                    frame.layer_extent.height == swapchainExtent.height)
+                {
+                    if (frame.layer_target_count > retained_depth)
+                        retained_depth = frame.layer_target_count;
+                    scratch = scratch || frame.layer_filter_scratch.framebuffer != VK_NULL_HANDLE;
+                }
+            }
             return {depth < layer_depth_limit ? depth : layer_depth_limit, count,
                     _resource_limits.max_layer_pixels, _resource_limits.max_layer_work_pixels,
-                    external_target_ ? 1U : frames_in_flight};
+                    external_target_ ? 1U : frames_in_flight, retained_depth,
+                    scratch ? 1U : 0U, true, true, kMaxLayerEffectStages, true, local_pixels};
         }
         void begin_layer(float opacity) override;
+        void begin_gaussian_layer(float opacity, const ShaderAsset& asset) override;
+        void begin_gaussian_layer(float opacity, const ShaderAsset& asset,
+                                  int radius, double sigma) override;
+        void begin_effect_layer(float opacity, const LayerEffectStage* stages,
+                                std::size_t count) override;
+        void begin_local_effect_layer(float opacity, const LayerEffectStage* stages,
+                                      std::size_t count, LayerPixelRect source,
+                                      LayerPixelRect requested_output) override;
         void end_layer() override;
 #endif
         void set_clear_color(color value) override;
@@ -427,7 +492,8 @@ namespace gcanvas
         void record_draw_sequences(VkCommandBuffer command_buffer, VkDescriptorSet descriptor_set,
                                    std::size_t first_sequence, std::size_t end_sequence,
                                    std::uint32_t terminal_instance,
-                                   TargetAlphaMode mode);
+                                   TargetAlphaMode mode,
+                                   const detail::LayerRegionPlan* local = nullptr);
         void record_external_frame();
         void sync_external_target();
         void append_uniform(uniform_rect value);

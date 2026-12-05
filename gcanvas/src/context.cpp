@@ -282,6 +282,29 @@ namespace gcanvas
         throw std::logic_error("gCanvas backend does not support isolated layers");
     }
 
+#if defined(GCANVAS_ENABLE_SHADER_RUNTIME)
+    void Context::begin_gaussian_layer(float, const ShaderAsset&)
+    {
+        throw std::logic_error("gCanvas backend does not support Gaussian layers");
+    }
+
+    void Context::begin_gaussian_layer(float, const ShaderAsset&, int, double)
+    {
+        throw std::logic_error("gCanvas backend does not support variable Gaussian layers");
+    }
+
+    void Context::begin_effect_layer(float, const LayerEffectStage*, std::size_t)
+    {
+        throw std::logic_error("gCanvas backend does not support ordered layer effects");
+    }
+
+    void Context::begin_local_effect_layer(float, const LayerEffectStage*, std::size_t,
+                                           LayerPixelRect, LayerPixelRect)
+    {
+        throw std::logic_error("gCanvas backend does not support local layer effects");
+    }
+#endif
+
     void Context::end_layer()
     {
         throw std::logic_error("gCanvas backend does not support isolated layers");
