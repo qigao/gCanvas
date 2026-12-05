@@ -278,6 +278,35 @@ namespace gcanvas
         }
     }
 
+    LayerPixelRect Context::project_rect_mask(float x, float y, float width, float height) const
+    {
+        validate_rect_mask(x, y, width, height);
+        // A scissor is a physical top-left half-open rectangle. Apply the
+        // same canvas offset and DPI scaling as the geometry, then clamp
+        // and round once. Only the GL command converts to bottom-left.
+        if (width == 0.0f || height == 0.0f)
+            return {};
+        const float scale_x = _metrics.scale_x * _metrics.dpi_scale;
+        const float scale_y = _metrics.scale_y * _metrics.dpi_scale;
+        const float left = (x + _metrics.offset_x) * scale_x;
+        const float right = (x + width + _metrics.offset_x) * scale_x;
+        const float top = (y + _metrics.offset_y) * scale_y;
+        const float bottom = (y + height + _metrics.offset_y) * scale_y;
+        if (!std::isfinite(left) || !std::isfinite(top) ||
+            !std::isfinite(right) || !std::isfinite(bottom))
+            throw std::invalid_argument("gCanvas rectangular mask projection overflow");
+        const auto lower = [](float edge, int extent) {
+            return static_cast<int>(std::floor(std::clamp(
+                static_cast<double>(edge), 0.0, static_cast<double>(extent))));
+        };
+        const auto upper = [](float edge, int extent) {
+            return static_cast<int>(std::ceil(std::clamp(
+                static_cast<double>(edge), 0.0, static_cast<double>(extent))));
+        };
+        return {lower(left, _width), lower(top, _height),
+                upper(right, _width), upper(bottom, _height)};
+    }
+
     void Context::begin_layer(float)
     {
         throw std::logic_error("gCanvas backend does not support isolated layers");

@@ -385,6 +385,51 @@ namespace
         return true;
     }
 
+    void verify_physical_rect_clip(gcanvas::Context& canvas, const std::string& backend,
+                                   int width, int height)
+    {
+        using namespace gcanvas;
+        const auto saved = canvas.metrics();
+        for (const float dpi : {1.0f, 1.25f, 2.0f})
+        {
+            canvas.set_metrics({static_cast<int>(width / dpi), static_cast<int>(height / dpi),
+                                1.0f, 1.0f, 2.0f, 3.0f, dpi});
+            canvas.set_clear_color(color(0, 0, 0, 255));
+            canvas.set_rect_mask(6.0f, 5.0f, 16.0f, 12.0f);
+            canvas.set_fill_color(color(255, 0, 0, 255));
+            canvas.fill_rect(0, 0, 60, 50);
+            canvas.remove_rect_mask();
+
+            canvas.set_rect_mask(31.5f, 8.5f, 0.0f, 10.0f);
+            canvas.set_fill_color(color(0, 255, 0, 255));
+            canvas.fill_rect(25, 0, 30, 30);
+            canvas.remove_rect_mask();
+            canvas.draw_frame();
+            const auto pixels = canvas.read_pixels();
+            canvas.present_frame();
+            if (pixels.size() != static_cast<std::size_t>(width) * height * 4U)
+                throw std::runtime_error("Physical clip readback extent changed");
+
+            const int x0 = static_cast<int>(std::floor(8 * dpi));
+            const int y0 = static_cast<int>(std::floor(8 * dpi));
+            const int x1 = static_cast<int>(std::ceil(24 * dpi));
+            const int y1 = static_cast<int>(std::ceil(20 * dpi));
+            for (int y = 0; y < height; ++y)
+            {
+                for (int x = 0; x < width; ++x)
+                {
+                    const auto pixel = sample_pixel(pixels, backend, width, height, x, y);
+                    const bool inside = x >= x0 && x < x1 && y >= y0 && y < y1;
+                    if ((inside ? pixel[0] < 250 : pixel[0] > 2) ||
+                        pixel[1] > 2 || pixel[2] > 2 || pixel[3] < 250)
+                        throw std::runtime_error("Physical clip pixel mismatch");
+                }
+            }
+        }
+        canvas.set_metrics(saved);
+        std::cout << backend << " physical clip offsets, fractional DPI, and empty mask PASS\n";
+    }
+
     bool verify_alpha_features(gcanvas::Context& canvas, gcanvas::Image& image,
                                const std::string& backend, int width, int height)
     {
@@ -1280,6 +1325,8 @@ int main(int argc, char** argv)
             std::cout << "Vulkan managed nested layer / frame-slot / resize pixels PASS\n";
         }
 #endif
+
+        verify_physical_rect_clip(canvas, backend, actual_width, actual_height);
 
         if (!verify_path_features(canvas, backend, actual_width, actual_height))
         {

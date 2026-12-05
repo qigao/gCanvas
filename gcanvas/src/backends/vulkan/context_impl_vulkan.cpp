@@ -864,31 +864,12 @@ namespace gcanvas
 
     void ContextImplVulkan::set_rect_mask(float x, float y, float width, float height)
     {
-        validate_rect_mask(x, y, width, height);
+        const auto mask = project_rect_mask(x, y, width, height);
         ContextImplVulkan* impl = getImpl(this);
-        const float scale_x = impl->_metrics.scale_x * impl->_metrics.dpi_scale;
-        const float scale_y = impl->_metrics.scale_y * impl->_metrics.dpi_scale;
-        const auto clamp_x = [&](float value) {
-            return (std::min)(static_cast<float>(_width), (std::max)(0.0f, value));
-        };
-        const auto clamp_y = [&](float value) {
-            return (std::min)(static_cast<float>(_height), (std::max)(0.0f, value));
-        };
-        const float left = clamp_x(x * scale_x);
-        const float top = clamp_y(y * scale_y);
-        const float right = clamp_x((x + width) * scale_x);
-        const float bottom = clamp_y((y + height) * scale_y);
-        const auto s_x = static_cast<std::int32_t>(std::floor(left));
-        const auto s_y = static_cast<std::int32_t>(std::floor(top));
-        const auto s_right = static_cast<std::uint32_t>(
-            std::ceil((std::max)(left, right)));
-        const auto s_bottom = static_cast<std::uint32_t>(
-            std::ceil((std::max)(top, bottom)));
-        const auto s_width = s_right - static_cast<std::uint32_t>(s_x);
-        const auto s_height = s_bottom - static_cast<std::uint32_t>(s_y);
-
         impl->draw_sequence_chain.push_back(
-            {(int)impl->storage.size(), {{s_x, s_y}, {s_width, s_height}}});
+            {static_cast<int>(impl->storage.size()),
+             {{mask.x0, mask.y0}, {static_cast<std::uint32_t>(mask.x1 - mask.x0),
+                                    static_cast<std::uint32_t>(mask.y1 - mask.y0)}}});
     }
 
     void ContextImplVulkan::set_convex_mask(const std::vector<vec2>& vertices)
