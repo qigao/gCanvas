@@ -24,17 +24,28 @@
       }]
     },
     "gcanvas_glfw": {
-      "kind": "external",
+      "kind": "header_only",
       "when": { "os": ["windows", "linux", "macos"], "config": ["release", "gpu", "vulkan", "shader", "shader-vulkan"] },
+      "variants": [{
+        "when": { "os": ["windows", "linux"] },
+        "public": { "deps": ["gcanvas_glfw_desktop"] }
+      }, {
+        "when": { "os": "macos" },
+        "public": {
+          "requiredIncludeDirs": ["$vcpkg/include"],
+          "libDirs": ["$vcpkg/lib"],
+          "libs": ["glfw3"],
+          "linkFlags": ["-Wl,-framework,Cocoa", "-Wl,-framework,IOKit", "-Wl,-framework,CoreFoundation"]
+        }
+      }]
+    },
+    "gcanvas_glfw_desktop": {
+      "kind": "external",
+      "when": { "os": ["windows", "linux"], "config": ["release", "gpu", "vulkan", "shader", "shader-vulkan"] },
       "package": { "provider": "vcpkg", "name": "glfw3" },
       "variants": [{
         "when": { "os": "linux" },
         "private": { "libs": ["dl", "pthread", "m"] }
-      }, {
-        "when": { "os": "macos" },
-        "private": {
-          "linkFlags": ["-Wl,-framework,Cocoa", "-Wl,-framework,IOKit", "-Wl,-framework,CoreFoundation"]
-        }
       }]
     },
     "gcanvas_plutosvg": {
