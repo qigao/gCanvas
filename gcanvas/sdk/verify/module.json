@@ -15,6 +15,12 @@
       "private": { "deps": ["gcanvas_window"] },
       "test": { "name": "sdk_window" }
     },
+    "sdk_shader": {
+      "kind": "executable",
+      "sources": { "files": ["shader.cpp"] },
+      "private": { "deps": ["gcanvas_core", "gcanvas_shader_runtime"] },
+      "test": { "name": "sdk_shader" }
+    },
     "sdk_svg": {
       "kind": "executable",
       "sources": { "files": ["../../tests/svg_test.cpp"] },

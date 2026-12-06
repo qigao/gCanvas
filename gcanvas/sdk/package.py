@@ -12,6 +12,7 @@ import subprocess
 from contract import (HEADER_ONLY_TARGETS, PROFILES, ROOT, freetype_identity,
                       project_version, sdk_archive, sdk_package_path, sdk_targets,
                       verify_package_identity)
+from restore_desktop_shader import dependency_identity
 
 
 def stage_sdk(args, targets, version):
@@ -66,6 +67,11 @@ def main():
     shutil.copyfile(ROOT / "LICENSE", license_dir / "PROJECT-LICENSE")
     shutil.copyfile(ROOT / "NOTICE", license_dir / "NOTICE")
     shutil.copyfile(ROOT / "THIRD_PARTY_NOTICES.md", license_dir / "THIRD_PARTY_NOTICES.md")
+    os_name, *_, arch = args.profile.split("-")
+    shader_inputs = ROOT / "build/desktop-shader-sdk" / f"{os_name}-{arch}"
+    dependency_licenses = shader_inputs / "share" / "licenses"
+    if dependency_licenses.is_dir():
+        shutil.copytree(dependency_licenses, license_dir.parent, dirs_exist_ok=True)
     provenance = {
         "product": "gCanvas",
         "version": version,
@@ -78,7 +84,8 @@ def main():
         "components": list(components),
         "archives": archives,
         "freetype": freetype,
-        "shader_runtime": False,
+        "shader_runtime": True,
+        "shader_dependencies": dependency_identity(args.profile),
         "build_configuration": "Release",
         "cxx_compiler_version": compiler,
     }

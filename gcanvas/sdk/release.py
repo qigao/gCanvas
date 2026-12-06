@@ -13,6 +13,7 @@ import tarfile
 from contract import (HEADER_ONLY_TARGETS, PROFILES, freetype_identity,
                       project_version, sdk_archive, sdk_package_path, sdk_targets,
                       verify_package_identity)
+from restore_desktop_shader import dependency_identity
 
 
 def gh_json(*args):
@@ -104,7 +105,8 @@ def main():
                 provenance["build_configuration"] == "Release" and
                 provenance["components"] == components and
                 provenance["freetype"] == freetype and
-                provenance["shader_runtime"] is False,
+                provenance["shader_runtime"] is True and
+                provenance["shader_dependencies"] == dependency_identity(profile),
                 f"SDK identity mismatch for {profile}")
         target = args.output / filename
         archive.rename(target)
@@ -131,7 +133,7 @@ def main():
         f"Native Slate SDK {args.version}\n\n"
         f"Tested source: `{args.head}`. Release commit: `{args.target}`.\n"
         f"Producer and native qualification: https://github.com/{args.repository}/actions/runs/{args.run_id}\n\n"
-        "Includes gCanvas Core, OpenGL, Vulkan, SVG, Window, FontDiscovery, and GraphLayout "
+        "Includes gCanvas Core, OpenGL, Vulkan, the Gaussian shader runtime, SVG, Window, FontDiscovery, and GraphLayout "
         "for Windows x64 LLVM-MinGW, Linux x64 and ARM64 Clang, and macOS ARM64 Apple Clang. "
         "Import the required `share/slate/<target>/pkg.json` files from the unpacked SDK.\n\n"
         "Slate builds and tests both the producer and relocated consumer. "

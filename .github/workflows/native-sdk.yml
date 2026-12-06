@@ -151,8 +151,10 @@ jobs:
           $env:GCANVAS_VCPKG_INSTALLED_DIR = "$env:GITHUB_WORKSPACE/build/sdk-dependencies".Replace('\','/')
           "GCANVAS_VCPKG_ROOT=$env:GCANVAS_VCPKG_ROOT" >> $env:GITHUB_ENV
           "GCANVAS_VCPKG_INSTALLED_DIR=$env:GCANVAS_VCPKG_INSTALLED_DIR" >> $env:GITHUB_ENV
-          slate exec restore-dependencies -- --triplet $env:SDK_TRIPLET --host-triplet $env:SDK_TRIPLET --x-feature=vulkan --x-feature=svg
+          slate exec restore-dependencies -- --triplet $env:SDK_TRIPLET --host-triplet $env:SDK_TRIPLET --x-feature=vulkan --x-feature=svg --x-feature=shader
           if ($LASTEXITCODE -ne 0) { throw 'vcpkg dependency restore failed' }
+          python -B gcanvas/sdk/restore_desktop_shader.py "build/desktop-shader-sdk/$env:SLATE_PROFILE" --profile $env:SDK_PROFILE
+          if ($LASTEXITCODE -ne 0) { throw 'Shader SDK dependency restore failed' }
           if ($env:RUNNER_OS -eq 'Windows') {
             if (-not $env:PKG_CONFIG -or -not (Test-Path -LiteralPath $env:PKG_CONFIG -PathType Leaf)) {
               throw 'The pinned vcpkg action did not provide pkgconf'
@@ -190,6 +192,8 @@ jobs:
       - name: Package and verify the relocated SDK
         run: |
           $preset = if ($env:RUNNER_OS -eq 'Windows') { 'sdk-mingw' } else { 'sdk' }
+          slate test --preset $preset --build-dir build/sdk-export --filter gcanvas_shader_model
+          if ($LASTEXITCODE -ne 0) { throw 'Desktop shader runtime tests failed' }
           python -B gcanvas/sdk/package.py --preset $preset --build build/sdk-export --stage build/sdk-stage --installed $env:GCANVAS_VCPKG_INSTALLED_DIR --profile $env:SDK_PROFILE --triplet $env:SDK_TRIPLET --cxx $env:CXX --output build/sdk-dist
           if ($LASTEXITCODE -ne 0) { throw 'SDK packaging failed' }
           $archive = (Get-ChildItem -LiteralPath build/sdk-dist -Filter '*.tar').FullName

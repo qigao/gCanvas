@@ -1,5 +1,11 @@
 {
   "targets": {
+    "gcanvas_desktop_cmeta": {
+      "when": { "config": "sdk" },
+      "provider": {
+        "path": "$root/build/desktop-shader-sdk/${host:rid}/share/slate/cmeta/pkg.json"
+      }
+    },
     "gcanvas_salts_core": {
       "when": { "config": ["shader", "shader-vulkan", "shader-gles", "shader-compiler"] },
       "provider": {
@@ -51,14 +57,21 @@
     },
     "gcanvas_shader_model": {
       "kind": "static",
-      "when": { "config": ["shader", "shader-vulkan", "shader-gles", "shader-compiler"] },
+      "when": { "config": ["sdk", "shader", "shader-vulkan", "shader-gles", "shader-compiler"] },
+      "install": {},
       "sources": { "files": ["../src/shader_model.cpp"] },
-      "public": { "includeDirs": ["../include"], "deps": ["gcanvas_cmeta"] },
-      "private": { "deps": ["gcanvas_shader_json"] }
+      "public": { "includeDirs": ["../include"] },
+      "private": { "deps": ["gcanvas_shader_json"] },
+      "variants": [
+        { "when": { "config": "sdk" }, "public": { "deps": ["gcanvas_desktop_cmeta"] } },
+        { "when": { "config": ["shader", "shader-vulkan", "shader-gles", "shader-compiler"] },
+          "public": { "deps": ["gcanvas_cmeta"] } }
+      ]
     },
     "gcanvas_shader_runtime": {
       "kind": "static",
-      "when": { "config": ["shader", "shader-vulkan", "shader-gles"] },
+      "when": { "config": ["sdk", "shader", "shader-vulkan", "shader-gles"] },
+      "install": {},
       "sources": { "files": ["../src/shader_runtime.cpp", "../src/shader_builtins.cpp"] },
       "public": { "deps": ["gcanvas_core", "gcanvas_shader_model"] },
       "private": { "deps": ["gcanvas_shader_json", "gcanvas_shader_sha"] }

@@ -9,3 +9,5 @@
 - The native font service adapts ClearTTY's font discovery implementation from
   commit `7318a47a2868fc2afcb478a97f713a79f4a21126`.
   [Apache License 2.0](gcanvas/font_discovery/LICENSE)
+- The desktop shader SDK redistributes SaltsBase and CMeta by Qi Gao and
+  contributors. [Apache License 2.0](LICENSE)

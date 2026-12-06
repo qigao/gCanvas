@@ -21,7 +21,7 @@
     },
     "gcanvas_shader_model_test": {
       "kind": "executable",
-      "when": { "config": ["shader", "shader-vulkan", "shader-gles"] },
+      "when": { "config": ["sdk", "shader", "shader-vulkan", "shader-gles"] },
       "sources": { "files": [
         "shader_model_test.cpp",
         "shader_model_other_tu.cpp",

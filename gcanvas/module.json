@@ -23,7 +23,7 @@
       "public": { "includeDirs": ["include"] },
       "private": { "deps": ["gcanvas_freetype", "gcanvas_stb"] },
       "variants": [{
-        "when": { "config": ["shader", "shader-vulkan", "shader-gles"] },
+        "when": { "config": ["sdk", "shader", "shader-vulkan", "shader-gles"] },
         "public": { "defines": { "GCANVAS_ENABLE_SHADER_RUNTIME": "1" } }
       }]
     },
@@ -45,7 +45,7 @@
         "deps": ["gcanvas_freetype", "gcanvas_stb", "gcanvas_glad"]
       },
       "variants": [{
-        "when": { "config": ["shader", "shader-vulkan"] },
+        "when": { "config": ["sdk", "shader", "shader-vulkan"] },
         "public": { "deps": ["gcanvas_shader_runtime"] }
       }]
     },
@@ -98,7 +98,7 @@
         "deps": ["gcanvas_freetype", "gcanvas_stb", "gcanvas_vma", "gcanvas_vulkan_loader"]
       },
       "variants": [{
-        "when": { "config": "shader-vulkan" },
+        "when": { "config": ["sdk", "shader-vulkan"] },
         "sources": { "files": ["src/backends/vulkan/material_renderer_vulkan.cpp"] },
         "public": { "deps": ["gcanvas_shader_runtime"] }
       }]
