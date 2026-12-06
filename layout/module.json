@@ -3,90 +3,108 @@
   "targets": {
     "graph_core": {
       "kind": "header_only",
+      "install": { "headers": [{ "from": "include", "to": "include" }] },
       "public": { "includeDirs": ["include"] }
     },
     "graph_layered": {
       "kind": "static",
+      "install": {},
       "sources": { "files": ["src/layered.cpp"] },
       "public": { "deps": ["graph_core"] }
     },
     "graph_tidy_tree": {
       "kind": "static",
+      "install": {},
       "sources": { "files": ["src/tidy_tree.cpp"] },
       "public": { "deps": ["graph_core"] }
     },
     "graph_orthogonal": {
       "kind": "static",
+      "install": {},
       "sources": { "files": ["src/orthogonal.cpp"] },
       "public": { "deps": ["graph_core"] }
     },
     "graph_polyline": {
       "kind": "static",
+      "install": {},
       "sources": { "files": ["src/polyline.cpp"] },
       "public": { "deps": ["graph_core"] }
     },
     "graph_port_bindings": {
       "kind": "static",
+      "install": {},
       "sources": { "files": ["src/port_bindings.cpp"] },
       "public": { "deps": ["graph_core"] }
     },
     "graph_topology_constraints": {
       "kind": "static",
+      "install": {},
       "sources": { "files": ["src/topology_constraints.cpp"] },
       "public": { "deps": ["graph_core"] }
     },
     "graph_topology": {
       "kind": "static",
+      "install": {},
       "sources": { "files": ["src/topology.cpp"] },
       "public": { "deps": ["graph_core", "graph_topology_constraints"] }
     },
     "graph_topology_edits": {
       "kind": "static",
+      "install": {},
       "sources": { "files": ["src/topology_edits.cpp"] },
       "public": { "deps": ["graph_core", "graph_topology"] }
     },
     "graph_topology_projection": {
       "kind": "static",
+      "install": {},
       "sources": { "files": ["src/topology_projection.cpp"] },
       "public": { "deps": ["graph_core", "graph_topology_edits", "graph_projection"] }
     },
     "graph_polyline_nudging": {
       "kind": "static",
+      "install": {},
       "sources": { "files": ["src/polyline_nudging.cpp"] },
       "public": { "deps": ["graph_core", "graph_polyline"] }
     },
     "graph_nudging": {
       "kind": "static",
+      "install": {},
       "sources": { "files": ["src/nudging.cpp"] },
       "public": { "deps": ["graph_core", "graph_orthogonal"] }
     },
     "graph_vpsc": {
       "kind": "static",
+      "install": {},
       "sources": { "files": ["src/vpsc.cpp"] },
       "public": { "deps": ["graph_core"] }
     },
     "graph_projection": {
       "kind": "static",
+      "install": {},
       "sources": { "files": ["src/projection.cpp"] },
       "public": { "deps": ["graph_core", "graph_vpsc"] }
     },
     "graph_stress_core": {
       "kind": "static",
+      "install": {},
       "sources": { "files": ["src/stress_common.cpp"] },
       "public": { "deps": ["graph_core", "graph_projection"] }
     },
     "graph_stress_gradient": {
       "kind": "static",
+      "install": {},
       "sources": { "files": ["src/stress_gradient.cpp"] },
       "public": { "deps": ["graph_core", "graph_stress_core"] }
     },
     "graph_stress_smacof": {
       "kind": "static",
+      "install": {},
       "sources": { "files": ["src/stress_smacof.cpp"] },
       "public": { "deps": ["graph_core", "graph_stress_core"] }
     },
     "graph_force": {
       "kind": "static",
+      "install": {},
       "sources": { "files": ["src/force.cpp"] },
       "public": { "deps": ["graph_core", "graph_projection"] }
     }

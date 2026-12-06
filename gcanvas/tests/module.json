@@ -1,5 +1,11 @@
 {
   "targets": {
+    "gcanvas_android_lifecycle_test": {
+      "kind": "shared",
+      "when": { "os": "android", "config": "shader-gles" },
+      "sources": { "files": ["android/app/src/main/cpp/lifecycle_jni.cpp"] },
+      "private": { "deps": ["gcanvas_android_egl"], "libs": ["android", "log"] }
+    },
     "gcanvas_contract_test": {
       "kind": "executable",
       "when": { "config": ["release", "gpu", "vulkan", "svg", "gles", "shader-gles", "shader", "shader-vulkan"] },

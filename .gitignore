@@ -31,9 +31,6 @@
 *.out
 *.app
 
-# Exclude cmake folder
-/build/
-
 # Exclude Vulkan shader
 *.spv
 

@@ -24,10 +24,23 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 
-    externalNativeBuild {
-        cmake {
-            path = file("src/main/cpp/CMakeLists.txt")
-            version = "3.22.1"
-        }
-    }
+    sourceSets["main"].jniLibs.srcDir(layout.buildDirectory.dir("jniLibs"))
 }
+
+val nativeInstall = layout.buildDirectory.dir("slate-install")
+val buildNative by tasks.registering(Exec::class) {
+    workingDir(rootProject.projectDir.resolve("../../.."))
+    commandLine(
+        "slate", "install", "--preset", "android-lifecycle",
+        "--build-dir", layout.buildDirectory.dir("slate-build").get().asFile.absolutePath,
+        "--prefix", nativeInstall.get().asFile.absolutePath,
+        "--target", "gcanvas_android_lifecycle_test", "--components", "runtime"
+    )
+}
+val stageNative by tasks.registering(Sync::class) {
+    dependsOn(buildNative)
+    from(nativeInstall.map { it.dir("lib") })
+    include("*.so")
+    into(layout.buildDirectory.dir("jniLibs/x86_64"))
+}
+tasks.named("preBuild") { dependsOn(stageNative) }
