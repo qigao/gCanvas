@@ -213,6 +213,31 @@ namespace
         return sample_pixel(pixels, backend, width, height, physical_x, physical_y);
     }
 
+    void verify_rounded_fill_antialiasing(gcanvas::Context& canvas, const std::string& backend,
+                                         int width, int height)
+    {
+        canvas.set_clear_color(gcanvas::color(0, 0, 0, 255));
+        canvas.set_fill_color(gcanvas::color(255, 255, 255, 255));
+        canvas.fill_rounded_rect(9.25f, 11.25f, 38.0f, 32.0f, 12.0f);
+        canvas.draw_frame();
+        const auto pixels = canvas.read_pixels();
+        canvas.present_frame();
+        if (pixels.size() != static_cast<std::size_t>(width) * height * 4U)
+            throw std::runtime_error("rounded fill readback extent mismatch");
+
+        const auto sample = [&](int x, int y) {
+            return sample_pixel(pixels, backend, width, height, x, y)[0];
+        };
+        int partial_corner_pixels = 0;
+        for (int y = 12; y < 23; ++y)
+            for (int x = 10; x < 21; ++x)
+                if (const auto red = sample(x, y); red > 8 && red < 247)
+                    ++partial_corner_pixels;
+        if (sample(10, 12) > 8 || sample(28, 27) < 247 || partial_corner_pixels < 3)
+            throw std::runtime_error("rounded fill lacks antialiased corner coverage");
+        std::cout << backend << " rounded fill corner antialiasing PASS\n";
+    }
+
     void verify_gl_sampler_lifetime(gcanvas::Context& canvas)
     {
         std::array<gcanvas::Image*, 12> images{};
@@ -1085,6 +1110,7 @@ int main(int argc, char** argv)
 
         auto window = gcanvas::Window::create(config);
         gcanvas::Context& canvas = window->create_context();
+        verify_rounded_fill_antialiasing(canvas, backend, canvas.get_width(), canvas.get_height());
         std::optional<gcanvas::resize_event> observed_resize;
         auto resize_subscription = window->subscribe_resize_listener(
             [&](gcanvas::resize_event event) { observed_resize = event; });

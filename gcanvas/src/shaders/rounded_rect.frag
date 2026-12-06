@@ -92,12 +92,23 @@ void main()
     float line_width_norm = line_width / dominant_axis;
     float shadow_blur_norm = shadow_blur.x / dominant_axis;
 
-    float dist = 1.0 -
-        (sdRoundedBox((uv_varying - 0.5) * 2.0 * (resolution_norm + shadow_blur_norm),
-                      resolution_norm, border_radius_norm) -
-         shadow_blur_norm);
-    float bias = min(fwidth(dist), line_width);
-    float shape = smoothstep(1.0, 1.0 + bias, dist);
+    // Use the same ordinary rounded coverage rule as the GL/GLES
+    // renderer. A fill has zero stroke width; using it as an upper
+    // bound for the derivative made the previous smoothstep edges
+    // equal, which is undefined. Plain quads need no corner SDF.
+    float dist = 0.0;
+    float bias = 0.0;
+    float shape = 1.0;
+    if (line_width > 0.0 || any(greaterThan(border_radius, vec4(0.0))))
+    {
+        dist = 1.0 -
+            (sdRoundedBox((uv_varying - 0.5) * 2.0 * (resolution_norm + shadow_blur_norm),
+                          resolution_norm, border_radius_norm) -
+             shadow_blur_norm);
+        float derivative_width = max(fwidth(dist), 0.0001);
+        bias = line_width > 0.0 ? min(derivative_width, line_width) : derivative_width;
+        shape = smoothstep(1.0, 1.0 + bias, dist);
+    }
 
     if (effect_mode == EFFECT_ANALYTIC_ELLIPSE_FILL ||
         effect_mode == EFFECT_ANALYTIC_ELLIPSE_STROKE)
