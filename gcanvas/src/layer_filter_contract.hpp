@@ -2,7 +2,7 @@
 
 #include "layer_effect_plan.hpp"
 #include "gaussian_kernel.hpp"
-#include <gcanvas/shader.hpp>
+#include <gcanvas/shader_assets.hpp>
 #include <algorithm>
 #include <stdexcept>
 
@@ -57,7 +57,8 @@ struct AdmittedLayerEffect
 
 inline AdmittedLayerEffect admit_layer_effect(const LayerEffectStage* stages, std::size_t count,
                                                shader::Target target,
-                                               const std::array<const ShaderAsset*, 2>& pinned)
+                                               const std::array<const ShaderAsset*, 2>& pinned,
+                                               bool local = false)
 {
     if (!stages || count == 0U)
         throw std::invalid_argument("Layer effect requires a nonempty stage sequence");
@@ -70,6 +71,14 @@ inline AdmittedLayerEffect admit_layer_effect(const LayerEffectStage* stages, st
         if (!stage.asset || !known_layer_filter(stage.abi))
             throw std::invalid_argument("Invalid layer effect stage asset or ABI");
         require_layer_filter_abi(*stage.asset, target, stage.abi);
+        if (local)
+        {
+            // Tile coverage relies on the known sampling footprint of the embedded kernel.
+            const auto& builtin = stage.abi == LayerFilterAbi::Gaussian5
+                ? shader::gaussian5_asset() : shader::gaussian17_asset();
+            if (stage.asset->identity() != builtin.identity())
+                throw std::invalid_argument("Local layer effects require built-in Gaussian filter assets");
+        }
         if (stage.abi == LayerFilterAbi::Gaussian5)
         {
             if (stage.radius != 0 || stage.sigma != 1.0)

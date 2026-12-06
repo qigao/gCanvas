@@ -1,0 +1,86 @@
+name: Shader GPU tests
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/shader-gpu.yml'
+      - 'gcanvas/**'
+      - 'slates/**'
+      - 'slate.json'
+      - 'tools/gcanvas-shaderc/**'
+      - 'vcpkg.json'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    name: Mesa OpenGL, Vulkan, and GLES
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    env:
+      VCPKG_MAX_CONCURRENCY: '2'
+      CMAKE_BUILD_PARALLEL_LEVEL: '2'
+      LIBGL_ALWAYS_SOFTWARE: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Install Mesa and build dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends \
+            ninja-build pkgconf libgl1-mesa-dev libgl1-mesa-dri libx11-dev \
+            libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev libxkbcommon-dev \
+            libfontconfig1-dev fonts-dejavu-core xvfb xauth libegl1-mesa-dev \
+            libgles2-mesa-dev mesa-vulkan-drivers
+
+      - name: Set up pinned vcpkg
+        uses: qigao/vcpkg-cache/.github/actions/setup-vcpkg-curl-cache@ec58174a83d92c8423feeb9d4aac05219bb03424
+        with:
+          restore-packages: 'false'
+          manifest-root: .
+          triplet: x64-linux
+          host-triplet: x64-linux
+
+      - name: Install the latest Slate release
+        run: |
+          page=$(curl --fail --location --retry 3 --silent --show-error \
+            --output /dev/null --write-out '%{url_effective}' \
+            https://github.com/qigao/slates-build/releases/latest)
+          tag=${page##*/}
+          [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          bundle="slate-${tag#v}-linux-x64"
+          archive="$bundle.tar.gz"
+          cd "$RUNNER_TEMP"
+          curl --fail --location --retry 3 --silent --show-error \
+            "https://github.com/qigao/slates-build/releases/download/$tag/$archive" -o "$archive"
+          curl --fail --location --retry 3 --silent --show-error \
+            "https://github.com/qigao/slates-build/releases/download/$tag/SHA256SUMS" -o slate-SHA256SUMS
+          grep -F "  $archive" slate-SHA256SUMS | sha256sum --check
+          tar -xzf "$archive"
+          echo "$PWD/$bundle/bin" >> "$GITHUB_PATH"
+
+      - name: Restore shader and Vulkan dependencies
+        run: |
+          export GCANVAS_VCPKG_ROOT="$VCPKG_ROOT"
+          export GCANVAS_VCPKG_INSTALLED_DIR="$GITHUB_WORKSPACE/build/shader-gpu-dependencies"
+          echo "GCANVAS_VCPKG_ROOT=$GCANVAS_VCPKG_ROOT" >> "$GITHUB_ENV"
+          echo "GCANVAS_VCPKG_INSTALLED_DIR=$GCANVAS_VCPKG_INSTALLED_DIR" >> "$GITHUB_ENV"
+          slate exec restore-dependencies -- --triplet x64-linux --host-triplet x64-linux \
+            --x-feature=shader --x-feature=vulkan
+          slate exec restore-shader-sdk
+
+      - name: Run shader-enabled pixel suites
+        run: |
+          export XDG_RUNTIME_DIR
+          XDG_RUNTIME_DIR=$(mktemp -d)
+          xvfb-run -a -s '-screen 0 1280x900x24 -nolisten tcp -noreset' \
+            slate test --preset shader-vulkan --label gcanvas
+          xvfb-run -a -s '-screen 0 1280x900x24 -nolisten tcp -noreset' \
+            slate test --preset shader-gles --label gcanvas

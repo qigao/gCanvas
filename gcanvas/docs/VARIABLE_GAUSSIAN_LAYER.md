@@ -147,3 +147,9 @@ restore the shader SDK and the vcpkg `shader` feature. Run GLES pixel coverage
 with `slate test --preset shader-gles --label opengles`. Add the vcpkg `vulkan`
 feature for `slate test --preset shader-vulkan --label gcanvas`, which covers
 desktop OpenGL and Vulkan. Runtime GPU tests do not depend on Slang.
+
+Local effects require the embedded Gaussian asset identities because tile
+planning depends on their sampling footprints. Vulkan charges one additional
+destination clear per filter pass for both full-frame and local effects.
+A full-frame Gaussian5 layer costs 5 work units per pixel and Gaussian17
+costs 39. OpenGL and GLES full-frame layers cost 3 and 37, respectively.
