@@ -756,10 +756,10 @@ namespace GCANVAS_GL_PROFILE_NAMESPACE
                                    const Transform& transform)
     {
         const MaterialSnapshot snapshot = shader_resources->snapshot(material);
-        // A custom fragment may read window coordinates (gl_FragCoord).
-        // The initial local profile only admits the renderer-owned image
-        // material whose UV-based behavior is independent of FBO origin.
-        if (local_layer_region_ && layer_depth_ != 0U && &material != default_image_material)
+        // The built-in color matrix samples image UVs independently of
+        // the local framebuffer origin. Match the verified asset identity.
+        if (local_layer_region_ && layer_depth_ != 0U && &material != default_image_material &&
+            snapshot.shader->asset().identity() != shader::color_matrix_asset().identity())
             throw std::invalid_argument("Local effect capture does not admit custom image Material");
         validate_resource(image);
         const ImageQuad quad = make_image_quad(x, y, width, height, transform);

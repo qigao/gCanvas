@@ -305,6 +305,16 @@ void verify_local_effect_frames(Create create, Reset reset, Submit submit, bool 
         const auto s = entry.source, out = entry.output;
         const float sx = static_cast<float>(s.x0), sy = static_cast<float>(s.y0);
         const float ox = static_cast<float>(out.x0), oy = static_cast<float>(out.y0);
+        const std::array<std::uint8_t, 4> rgba{255, 200, 120, 255};
+        auto& image = canvas.create_image(1, 1, 4, rgba.data(), rgba.size(),
+                                          ImageConfig{false, NEAREST});
+        auto& tint = canvas.create_material(canvas.create_shader(shader::color_matrix_asset()));
+        generated::ColorMatrixParams parameters{};
+        parameters.matrix[0] = 0.5f;
+        parameters.matrix[5] = 0.75f;
+        parameters.matrix[10] = 1.0f;
+        parameters.matrix[15] = 1.0f;
+        tint.set_parameters(*generated::ColorMatrixParams_data(), &parameters, sizeof(parameters));
         canvas.set_clear_color(color(0, 0, 0, 0));
         canvas.set_fill_color(color(255, 255, 0, 128));
         canvas.fill_rect(28, 28, 3, 3);
@@ -337,6 +347,7 @@ void verify_local_effect_frames(Create create, Reset reset, Submit submit, bool 
         canvas.remove_rect_mask();
         canvas.set_fill_color(color(255,255,255,255));
         canvas.fill_rect(sx+8,sy+4,1,1);
+        canvas.draw_image(sx+6, sy+2, 2, 2, image, tint);
         canvas.end_layer();
 
         if (local)
