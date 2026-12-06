@@ -8,47 +8,29 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
-import tarfile
 
-from contract import PROFILES, ROOT, freetype_identity, project_version, sdk_targets
+from contract import (HEADER_ONLY_TARGETS, PROFILES, ROOT, freetype_identity,
+                      project_version, sdk_archive, sdk_package_path, sdk_targets,
+                      verify_package_identity)
 
 
-def stage_sdk(args, components, version):
-    graph = json.loads(subprocess.check_output(
-        ["slate", "graph", "--preset", args.preset, "--build-dir", str(args.build),
-         "--format", "json"], cwd=ROOT, encoding="utf-8"))
-    platform = f'{args.profile.split("-", 1)[0]}-{args.profile.rsplit("-", 1)[1]}'
-    compiler = "llvm-mingw" if platform.startswith("windows") else "clang"
-    if graph["platform"] != platform or graph["compiler"] != compiler:
-        raise SystemExit(f"Slate graph does not match SDK profile {args.profile}")
-    selected = {target["name"] for target in graph["targets"] if target["kind"] == "static"}
-    built_libraries = Path(graph["buildDirectory"]) / "lib"
-    libraries = args.stage / "lib"
-    libraries.mkdir(parents=True, exist_ok=False)
+def stage_sdk(args, targets, version):
+    args.stage.mkdir(parents=True, exist_ok=False)
+    subprocess.run(
+        ["slate", "install", "--preset", args.preset, "--build-dir", str(args.build),
+         "--prefix", str(args.stage), "--components", "runtime,dev", "--targets", *targets],
+        cwd=ROOT, check=True,
+    )
     archives = {}
-    for component, target in components.items():
-        if target not in selected:
-            raise SystemExit(f"Slate did not select SDK target {target}")
-        path = built_libraries / f"lib{target}.a"
-        if not path.is_file():
-            raise SystemExit(f"Static SDK archive is missing: {path}")
-        shutil.copy2(path, libraries)
-        archives[component] = path.name
-
-    shutil.copytree(ROOT / "gcanvas/include", args.stage / "include")
-    config_dir = libraries / "cmake" / "gCanvas"
-    config_dir.mkdir(parents=True)
-    config = Path(__file__).with_name("gCanvasConfig.cmake.in").read_text(encoding="utf-8")
-    config = config.replace("@components@", ";".join(components))
-    for component, archive in archives.items():
-        config = config.replace(f"@{component}@", archive)
-    (config_dir / "gCanvasConfig.cmake").write_text(config, encoding="utf-8")
-    (config_dir / "gCanvasConfigVersion.cmake").write_text(
-        f'set(PACKAGE_VERSION "{version}")\n'
-        'if(PACKAGE_FIND_VERSION VERSION_EQUAL PACKAGE_VERSION)\n'
-        '  set(PACKAGE_VERSION_EXACT TRUE)\n'
-        '  set(PACKAGE_VERSION_COMPATIBLE TRUE)\n'
-        'endif()\n', encoding="utf-8")
+    for target in targets:
+        path = args.stage / sdk_package_path(target)
+        package = json.loads(path.read_text(encoding="utf-8"))
+        verify_package_identity(package, target, version, args.profile)
+        if target not in HEADER_ONLY_TARGETS:
+            archive = f"lib{target}.a"
+            if not (args.stage / "lib" / archive).is_file():
+                raise SystemExit(f"Missing SDK archive {archive}")
+            archives[target] = archive
     return archives
 
 
@@ -63,6 +45,9 @@ def main():
     parser.add_argument("--triplet", required=True)
     parser.add_argument("--output", required=True, type=Path)
     args = parser.parse_args()
+    args.build = args.build.resolve()
+    args.stage = args.stage.resolve()
+    args.output = args.output.resolve()
     if PROFILES.get(args.profile) != args.triplet:
         raise SystemExit(f"Unsupported native SDK profile/triplet: {args.profile}/{args.triplet}")
     sha = subprocess.check_output(
@@ -101,10 +86,12 @@ def main():
         json.dumps(provenance, indent=2) + "\n", encoding="utf-8")
     (args.stage / "vcpkg-status.txt").write_text(status, encoding="utf-8")
     args.output.mkdir(parents=True, exist_ok=True)
-    archive = args.output / f"gcanvas-{version}-desktop-gl-{args.profile}-{sha[:12]}.tar"
-    with tarfile.open(archive, "w") as out:
-        for path in sorted(args.stage.iterdir()):
-            out.add(path, arcname=path.name)
+    archive = args.output / sdk_archive(version, args.profile, sha)
+    subprocess.run(
+        ["slate", "fs", "pack", "-C", str(args.stage), str(archive),
+         *sorted(path.name for path in args.stage.iterdir())],
+        cwd=ROOT, check=True,
+    )
     with archive.open("rb") as stream:
         digest = hashlib.file_digest(stream, "sha256").hexdigest()
     (args.output / "SHA256SUMS").write_text(

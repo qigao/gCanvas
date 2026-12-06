@@ -10,7 +10,9 @@ import subprocess
 import tarfile
 
 
-from contract import PROFILES, freetype_identity, project_version, sdk_targets
+from contract import (HEADER_ONLY_TARGETS, PROFILES, freetype_identity,
+                      project_version, sdk_archive, sdk_package_path, sdk_targets,
+                      verify_package_identity)
 
 
 def gh_json(*args):
@@ -54,14 +56,14 @@ def main():
     files = []
     packages = {}
     for profile, triplet in PROFILES.items():
-        components = list(sdk_targets(profile))
+        components = sdk_targets(profile)
         directory = args.output / profile
         directory.mkdir()
         artifact = f"gcanvas-sdk-{profile}-{args.head}"
         subprocess.run(["gh", "run", "download", str(args.run_id), "--repo",
                         args.repository, "--name", artifact, "--dir", str(directory)],
                        check=True)
-        filename = f"gcanvas-{args.version}-desktop-gl-{profile}-{args.head[:12]}.tar"
+        filename = sdk_archive(args.version, profile, args.head)
         archive = directory / filename
         with archive.open("rb") as stream:
             digest = hashlib.file_digest(stream, "sha256").hexdigest()
@@ -78,15 +80,20 @@ def main():
                     "Invalid installed dependency status record")
             with package.extractfile(member) as stream:
                 freetype = freetype_identity(stream.read().decode("utf-8"), triplet)
-            require(set(provenance["archives"]) == set(components),
+            require(set(provenance["archives"]) == set(components) - HEADER_ONLY_TARGETS,
                     f"Unexpected archive components for {profile}")
-            for library in provenance["archives"].values():
-                require(re.fullmatch(r"[A-Za-z0-9_.-]+\.(a|lib)", library) and
+            for target, library in provenance["archives"].items():
+                require(library == f"lib{target}.a" and
                         package.getmember(f"lib/{library}").isfile(),
                         f"Missing static library {library} for {profile}")
+            for target in components:
+                member = package.getmember(sdk_package_path(target))
+                require(member.isfile() and member.size <= 65536,
+                        f"Invalid Slate package for {target} on {profile}")
+                with package.extractfile(member) as stream:
+                    verify_package_identity(json.load(stream), target, args.version, profile)
             for path in ("include/gcanvas/font_discovery.h",
-                         "lib/cmake/gCanvas/gCanvasConfig.cmake",
-                         "lib/cmake/gCanvas/gCanvasConfigVersion.cmake",
+                         "include/graphlayout/orthogonal.h",
                          "share/licenses/gCanvas/LICENSE"):
                 require(package.getmember(path).isfile(), f"Missing SDK file {path} for {profile}")
         require(provenance["product"] == "gCanvas" and
@@ -121,13 +128,14 @@ def main():
     ), encoding="ascii")
     notes = args.output / "release-notes.md"
     notes.write_text(
-        f"Native desktop OpenGL SDK {args.version}\n\n"
+        f"Native Slate SDK {args.version}\n\n"
         f"Tested source: `{args.head}`. Release commit: `{args.target}`.\n"
         f"Producer and native qualification: https://github.com/{args.repository}/actions/runs/{args.run_id}\n\n"
-        "Static Core, OpenGL and FontDiscovery libraries for Windows x64 LLVM-MinGW, "
-        "Linux x64 and ARM64 Clang, and macOS ARM64 Apple Clang. "
-        "Windows and Linux packages also include Window.\n\n"
-        "The matrix runs native and relocated SDK tests. Linux also runs OpenGL pixel tests under Mesa. "
+        "Includes gCanvas Core, OpenGL, Vulkan, SVG, Window, FontDiscovery, and GraphLayout "
+        "for Windows x64 LLVM-MinGW, Linux x64 and ARM64 Clang, and macOS ARM64 Apple Clang. "
+        "Import the required `share/slate/<target>/pkg.json` files from the unpacked SDK.\n\n"
+        "Slate builds and tests both the producer and relocated consumer. "
+        "Linux also runs OpenGL pixel tests under Mesa. "
         "The attached manifest records each archive's components, checksum, toolchain and FreeType 2.13.3#0 ABI. "
         "Use the recorded ABI with your downstream dependencies.\n", encoding="utf-8")
 
@@ -137,7 +145,7 @@ def main():
         ["git", "ls-remote", "--tags", "origin", f"refs/tags/{tag}"], text=True)
     require(not tags.strip(), f"Tag already exists: {tag}")
     subprocess.run(["gh", "release", "create", tag, "--repo", args.repository,
-                    "--target", args.target, "--title", f"gCanvas {args.version} desktop GL SDK",
+                    "--target", args.target, "--title", f"gCanvas {args.version} Slate SDK",
                     "--notes-file", str(notes), "--draft",
                     *[str(p) for p in files], str(manifest), str(sums)], check=True)
     # Only publish after every checked asset was attached to the draft.

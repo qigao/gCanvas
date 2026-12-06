@@ -1,5 +1,5 @@
 {
-  "version": "0.0.3",
+  "version": "0.0.4",
   "include": ["slates/Platforms.json"],
   "modules": ["gcanvas", "layout"],
   "moduleFiles": ["tools/gcanvas-shaderc/module.json"],
@@ -7,7 +7,8 @@
     "GCANVAS_VCPKG_INSTALLED_DIR",
     "GCANVAS_VCPKG_ROOT",
     "VSDEVCMD_BAT",
-    "LLVM_MINGW_ROOT"
+    "LLVM_MINGW_ROOT",
+    "ANDROID_NDK_TOOLCHAIN_DIR"
   ],
   "defaultPreset": "release",
   "tools": {
@@ -68,12 +69,19 @@
     "shader-vulkan-mingw": { "inherits": "shader-mingw", "config": "shader-vulkan" },
     "shader-compiler": { "inherits": "release", "config": "shader-compiler" },
     "shader-compiler-mingw": { "inherits": "shader-mingw", "config": "shader-compiler" },
+    "sdk": { "inherits": "release", "config": "sdk" },
+    "sdk-mingw": { "inherits": "release-mingw", "config": "sdk" },
     "gpu": { "inherits": "release", "config": "gpu" },
     "vulkan": { "inherits": "release", "config": "vulkan" },
     "shader-vulkan": { "inherits": "vulkan", "config": "shader-vulkan" },
     "svg": { "inherits": "release", "config": "svg" },
     "gles": { "inherits": "release", "config": "gles" },
     "shader-gles": { "inherits": "gles", "config": "shader-gles" },
+    "android-lifecycle": {
+      "inherits": "shader-gles",
+      "targetPlatform": "android-x64",
+      "toolchain": "android-ndk-x64"
+    },
     "layout": { "inherits": "optimized", "config": "layout" },
     "layout-benchmarks": { "inherits": "layout", "config": "layout-benchmarks" }
   }

@@ -10,6 +10,11 @@
         "provider": {
           "path": "$root/build/shader-sdk/salts-base-0.1.14-${host:rid}/share/slate/salts/pkg.json"
         }
+      }, {
+        "when": { "os": "android", "arch": "x64" },
+        "provider": {
+          "path": "$root/build/shader-sdk/salts-base-0.1.14-android-x64/share/slate/salts/pkg.json"
+        }
       }]
     },
     "gcanvas_cmeta": {

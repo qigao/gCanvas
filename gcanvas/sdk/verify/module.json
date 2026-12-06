@@ -1,0 +1,37 @@
+{
+  "targets": {
+    "sdk_backends": {
+      "kind": "executable",
+      "sources": { "files": ["../../tests/backend_link_test.cpp"] },
+      "private": {
+        "deps": ["gcanvas_opengl", "gcanvas_vulkan"],
+        "defines": { "GCANVAS_TEST_OPENGL": "1", "GCANVAS_TEST_VULKAN": "1" }
+      },
+      "test": { "name": "sdk_backends" }
+    },
+    "sdk_window": {
+      "kind": "executable",
+      "sources": { "files": ["window.cpp"] },
+      "private": { "deps": ["gcanvas_window"] },
+      "test": { "name": "sdk_window" }
+    },
+    "sdk_svg": {
+      "kind": "executable",
+      "sources": { "files": ["../../tests/svg_test.cpp"] },
+      "private": { "deps": ["gcanvas_svg"] },
+      "test": { "name": "sdk_svg" }
+    },
+    "sdk_font_discovery": {
+      "kind": "executable",
+      "sources": { "files": ["../../font_discovery/test.c"] },
+      "private": { "deps": ["gcanvas_font_discovery", "gcanvas_freetype"] },
+      "test": { "name": "sdk_font_discovery" }
+    },
+    "sdk_graphlayout": {
+      "kind": "executable",
+      "sources": { "files": ["../../../layout/tests/orthogonal_test.cpp"] },
+      "private": { "deps": ["graph_orthogonal", "graph_layered"] },
+      "test": { "name": "sdk_graphlayout" }
+    }
+  }
+}

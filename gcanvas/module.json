@@ -9,7 +9,8 @@
   "targets": {
     "gcanvas_core": {
       "kind": "static",
-      "when": { "config": ["release", "gpu", "vulkan", "svg", "gles", "shader-gles", "shader", "shader-vulkan"] },
+      "install": { "headers": [{ "from": "include", "to": "include" }] },
+      "when": { "config": ["release", "gpu", "sdk", "vulkan", "svg", "gles", "shader-gles", "shader", "shader-vulkan"] },
       "sources": { "files": [
         "src/color.cpp",
         "src/context.cpp",
@@ -28,7 +29,8 @@
     },
     "gcanvas_opengl": {
       "kind": "static",
-      "when": { "config": ["release", "gpu", "vulkan", "shader", "shader-vulkan"] },
+      "install": {},
+      "when": { "config": ["release", "gpu", "sdk", "vulkan", "shader", "shader-vulkan"] },
       "sources": { "files": [
         "src/backends/gl/context_impl_gl.cpp",
         "src/backends/gl/font_impl_gl.cpp",
@@ -49,7 +51,7 @@
     },
     "gcanvas_opengles": {
       "kind": "static",
-      "when": { "os": "linux", "config": ["gles", "shader-gles"] },
+      "when": { "os": ["linux", "android"], "config": ["gles", "shader-gles"] },
       "sources": { "files": [
         "src/backends/gl/context_impl_gl.cpp",
         "src/backends/gl/font_impl_gl.cpp",
@@ -70,9 +72,17 @@
         "public": { "deps": ["gcanvas_shader_runtime"] }
       }]
     },
+    "gcanvas_android_egl": {
+      "kind": "static",
+      "when": { "os": "android", "config": ["gles", "shader-gles"] },
+      "sources": { "files": ["src/platform/android/egl_host.cpp"] },
+      "public": { "deps": ["gcanvas_opengles"] },
+      "private": { "libs": ["android", "EGL"] }
+    },
     "gcanvas_vulkan": {
       "kind": "static",
-      "when": { "config": ["vulkan", "shader-vulkan"] },
+      "install": {},
+      "when": { "config": ["vulkan", "sdk", "shader-vulkan"] },
       "sources": { "files": [
         "src/backends/vulkan/context_impl_vulkan.cpp",
         "src/backends/vulkan/font_impl_vulkan.cpp",
@@ -95,14 +105,16 @@
     },
     "gcanvas_svg": {
       "kind": "static",
-      "when": { "config": "svg" },
+      "install": {},
+      "when": { "config": ["svg", "sdk"] },
       "sources": { "files": ["src/svg.cpp"] },
       "public": { "deps": ["gcanvas_core"] },
       "private": { "deps": ["gcanvas_plutosvg"] }
     },
     "gcanvas_window": {
       "kind": "static",
-      "when": { "os": ["windows", "linux", "macos"], "config": ["release", "gpu", "vulkan", "shader", "shader-vulkan"] },
+      "install": {},
+      "when": { "os": ["windows", "linux", "macos"], "config": ["release", "gpu", "sdk", "vulkan", "shader", "shader-vulkan"] },
       "sources": { "files": ["src/event.cpp", "src/window_impl.cpp"] },
       "public": { "deps": ["gcanvas_core", "gcanvas_opengl"] },
       "private": {
@@ -129,7 +141,7 @@
           "private": { "defines": { "GCANVAS_HAS_X11": "1" }, "libs": ["X11", "xkbcommon"] }
         },
         {
-          "when": { "config": ["vulkan", "shader-vulkan"] },
+          "when": { "config": ["vulkan", "sdk", "shader-vulkan"] },
           "public": { "deps": ["gcanvas_vulkan"] },
           "private": { "defines": { "GCANVAS_HAS_VULKAN": "1" } }
         }
@@ -137,28 +149,33 @@
     },
     "gcanvas": {
       "kind": "header_only",
-      "when": { "config": ["release", "gpu", "vulkan", "svg", "gles", "shader-gles", "shader", "shader-vulkan"] },
+      "install": {},
+      "when": { "config": ["release", "gpu", "sdk", "vulkan", "svg", "gles", "shader-gles", "shader", "shader-vulkan"] },
       "public": { "deps": ["gcanvas_core"] },
       "variants": [
         {
-          "when": { "config": ["release", "gpu", "vulkan", "shader", "shader-vulkan"] },
+          "when": { "config": ["release", "gpu", "sdk", "vulkan", "shader", "shader-vulkan"] },
           "public": { "deps": ["gcanvas_opengl"] }
         },
         {
-          "when": { "os": ["windows", "linux", "macos"], "config": ["release", "gpu", "vulkan", "shader", "shader-vulkan"] },
+          "when": { "os": ["windows", "linux", "macos"], "config": ["release", "gpu", "sdk", "vulkan", "shader", "shader-vulkan"] },
           "public": { "deps": ["gcanvas_window"] }
         },
         {
-          "when": { "config": ["vulkan", "shader-vulkan"] },
+          "when": { "config": ["vulkan", "sdk", "shader-vulkan"] },
           "public": { "deps": ["gcanvas_vulkan"] }
         },
         {
-          "when": { "config": "svg" },
+          "when": { "config": ["svg", "sdk"] },
           "public": { "deps": ["gcanvas_svg"] }
         },
         {
           "when": { "os": "linux", "config": ["gles", "shader-gles"] },
           "public": { "deps": ["gcanvas_opengles"] }
+        },
+        {
+          "when": { "os": "android", "config": ["gles", "shader-gles"] },
+          "public": { "deps": ["gcanvas_android_egl"] }
         }
       ]
     }

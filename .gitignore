@@ -31,12 +31,11 @@
 *.out
 *.app
 
-# Exclude cmake folder
-/build/
-
 # Exclude Vulkan shader
 *.spv
 
 /.env
 /build/
 /out/
+/gcanvas/tests/android/.gradle/
+/gcanvas/tests/android/**/build/

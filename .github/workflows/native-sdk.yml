@@ -49,7 +49,6 @@ jobs:
       SDK_PRESET: ${{ matrix.preset }}
       SLATE_PROFILE: ${{ matrix.slate }}
       VCPKG_MAX_CONCURRENCY: '2'
-      CMAKE_BUILD_PARALLEL_LEVEL: '2'
 
     steps:
       - uses: actions/checkout@v4
@@ -152,7 +151,7 @@ jobs:
           $env:GCANVAS_VCPKG_INSTALLED_DIR = "$env:GITHUB_WORKSPACE/build/sdk-dependencies".Replace('\','/')
           "GCANVAS_VCPKG_ROOT=$env:GCANVAS_VCPKG_ROOT" >> $env:GITHUB_ENV
           "GCANVAS_VCPKG_INSTALLED_DIR=$env:GCANVAS_VCPKG_INSTALLED_DIR" >> $env:GITHUB_ENV
-          slate exec restore-dependencies -- --triplet $env:SDK_TRIPLET --host-triplet $env:SDK_TRIPLET
+          slate exec restore-dependencies -- --triplet $env:SDK_TRIPLET --host-triplet $env:SDK_TRIPLET --x-feature=vulkan --x-feature=svg
           if ($LASTEXITCODE -ne 0) { throw 'vcpkg dependency restore failed' }
           if ($env:RUNNER_OS -eq 'Windows') {
             if (-not $env:PKG_CONFIG -or -not (Test-Path -LiteralPath $env:PKG_CONFIG -PathType Leaf)) {
@@ -190,17 +189,18 @@ jobs:
 
       - name: Package and verify the relocated SDK
         run: |
-          python -B gcanvas/sdk/package.py --preset $env:SDK_PRESET --build build/sdk-build --stage build/sdk-stage --installed $env:GCANVAS_VCPKG_INSTALLED_DIR --profile $env:SDK_PROFILE --triplet $env:SDK_TRIPLET --cxx $env:CXX --output build/sdk-dist
+          $preset = if ($env:RUNNER_OS -eq 'Windows') { 'sdk-mingw' } else { 'sdk' }
+          python -B gcanvas/sdk/package.py --preset $preset --build build/sdk-export --stage build/sdk-stage --installed $env:GCANVAS_VCPKG_INSTALLED_DIR --profile $env:SDK_PROFILE --triplet $env:SDK_TRIPLET --cxx $env:CXX --output build/sdk-dist
           if ($LASTEXITCODE -ne 0) { throw 'SDK packaging failed' }
           $archive = (Get-ChildItem -LiteralPath build/sdk-dist -Filter '*.tar').FullName
           slate fs unpack $archive build/sdk-relocated
           if ($LASTEXITCODE -ne 0) { throw 'SDK relocation failed' }
-          $version = (Get-Content -LiteralPath slate.json -Raw | ConvertFrom-Json).version
-          cmake -S gcanvas/sdk/verify -B build/sdk-link-check -G Ninja "-DCMAKE_TOOLCHAIN_FILE=$env:QIGAO_VCPKG_TOOLCHAIN_FILE" "-DVCPKG_INSTALLED_DIR=$env:GCANVAS_VCPKG_INSTALLED_DIR" "-DVCPKG_TARGET_TRIPLET=$env:SDK_TRIPLET" "-DVCPKG_HOST_TRIPLET=$env:SDK_TRIPLET" -DVCPKG_MANIFEST_MODE=OFF "-DgCanvas_DIR=$env:GITHUB_WORKSPACE/build/sdk-relocated/lib/cmake/gCanvas" "-DSDK_VERSION=$version" -DCMAKE_BUILD_TYPE=Release
-          if ($LASTEXITCODE -ne 0) { throw 'Relocated SDK configuration failed' }
-          cmake --build build/sdk-link-check
-          if ($LASTEXITCODE -ne 0) { throw 'Relocated SDK test link failed' }
-          ctest --test-dir build/sdk-link-check --output-on-failure --no-tests=error
+          $env:GCANVAS_SDK_ROOT = (Resolve-Path -LiteralPath build/sdk-relocated).Path
+          if ($env:RUNNER_OS -eq 'Windows') {
+            $vcpkgBin = "$env:GCANVAS_VCPKG_INSTALLED_DIR/$env:SDK_TRIPLET/bin"
+            $env:PATH = ($env:PATH.Split(';') | Where-Object { $_.Replace('\','/') -ne $vcpkgBin }) -join ';'
+          }
+          slate test --root gcanvas/sdk/verify --preset $preset --build-dir "$env:GITHUB_WORKSPACE/build/sdk-link-check"
           if ($LASTEXITCODE -ne 0) { throw 'Relocated SDK tests failed' }
 
       - name: Retain the verified SDK and checksum

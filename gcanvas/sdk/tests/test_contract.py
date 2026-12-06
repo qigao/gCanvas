@@ -25,12 +25,26 @@ class SdkContractTests(unittest.TestCase):
         self.assertTrue(contract.project_version())
         for profile in contract.PROFILES:
             with self.subTest(profile=profile):
-                expected = {"Core", "OpenGL", "FontDiscovery"}
-                if not profile.startswith("macos-"):
-                    expected.add("Window")
-                self.assertEqual(set(contract.sdk_targets(profile)), expected)
+                targets = set(contract.sdk_targets(profile))
+                self.assertTrue({
+                    "gcanvas", "gcanvas_core", "gcanvas_opengl", "gcanvas_vulkan",
+                    "gcanvas_svg", "gcanvas_window", "gcanvas_font_discovery",
+                    "graph_core", "graph_layered", "graph_orthogonal",
+                }.issubset(targets))
         with self.assertRaises(SystemExit):
             contract.sdk_targets("unsupported-host")
+
+    def test_package_identity_is_bound_to_target_version_and_profile(self):
+        profile = "windows-llvm-mingw-x64"
+        package = dict(name="gcanvas_core", version="0.0.4", os="windows",
+                       arch="x64", abi="mingw", config="sdk")
+        contract.verify_package_identity(package, "gcanvas_core", "0.0.4", profile)
+        for field, wrong in (("name", "gcanvas_window"), ("version", "0.0.3"),
+                             ("os", "linux"), ("arch", "arm64"), ("abi", "msvc"),
+                             ("config", "release")):
+            with self.subTest(field=field), self.assertRaises(SystemExit):
+                contract.verify_package_identity(
+                    {**package, field: wrong}, "gcanvas_core", "0.0.4", profile)
 
     def test_package_identity_in_lf_and_crlf_records(self):
         triplet = "qigao-x64-windows-llvm-mingw"

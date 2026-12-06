@@ -12,19 +12,35 @@ PROFILES = {
     "linux-clang-arm64": "arm64-linux",
     "macos-clang-arm64": "arm64-osx",
 }
-TARGETS = {
-    "Core": "gcanvas_core",
-    "OpenGL": "gcanvas_opengl",
-    "Window": "gcanvas_window",
-    "FontDiscovery": "gcanvas_font_discovery",
-}
+CANVAS_TARGETS = (
+    "gcanvas", "gcanvas_core", "gcanvas_opengl", "gcanvas_vulkan",
+    "gcanvas_svg", "gcanvas_window", "gcanvas_font_discovery",
+)
+HEADER_ONLY_TARGETS = {"gcanvas", "graph_core"}
 
 
 def sdk_targets(profile):
     if profile not in PROFILES:
         raise SystemExit(f"Unsupported native SDK profile: {profile}")
-    return {component: target for component, target in TARGETS.items()
-            if component != "Window" or not profile.startswith("macos-")}
+    layout = json.loads((ROOT / "layout/module.json").read_text(encoding="utf-8"))
+    return [*CANVAS_TARGETS, *(name for name, target in layout["targets"].items()
+                               if "install" in target)]
+
+
+def sdk_archive(version, profile, commit):
+    return f"gcanvas-{version}-slate-{profile}-{commit[:12]}.tar"
+
+
+def sdk_package_path(target):
+    return f"share/slate/{target}/pkg.json"
+
+
+def verify_package_identity(package, target, version, profile):
+    os_name, *_, arch = profile.split("-")
+    abi = "mingw" if os_name == "windows" else os_name
+    actual = tuple(package.get(key) for key in ("name", "version", "os", "arch", "abi", "config"))
+    if actual != (target, version, os_name, arch, abi, "sdk"):
+        raise SystemExit(f"Wrong Slate package identity for {target} on {profile}: {actual}")
 
 
 def manifest():

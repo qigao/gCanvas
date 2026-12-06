@@ -18,7 +18,9 @@ Run these from the root. Replace `PRESET` with a name from `slate.json`.
 - `slate run --preset PRESET --target gcanvas_showcase -- opengl` runs the showcase with a preset that enables desktop OpenGL and window support.
 - `slate test --preset PRESET --list` lists registered tests. Drop `--list` to run them.
 
-Build the standalone layout libraries with `slate build --preset layout`. The native SDK workflow builds with Slate and verifies the relocated SDK with CMake. [Native SDK workflow](.github/workflows/native-sdk.yml)
+Build the standalone layout libraries with `slate build --preset layout`. The native SDK workflow runs `slate install` to export the desktop libraries and tests the relocated SDK with Slate. Download the release archive for your platform and import each required `share/slate/<target>/pkg.json` in the consumer. [Native SDK workflow](.github/workflows/native-sdk.yml)
+
+For the Android lifecycle app, set `ANDROID_NDK_TOOLCHAIN_DIR` and `ANDROID_NDK_HOME`, restore vcpkg dependencies for `x64-android` with the `shader` feature, and run `slate exec restore-shader-sdk -- --target android-x64`. Gradle uses the `android-lifecycle` Slate preset to install the JNI libraries before building the APK.
 
 ## Coding Style
 

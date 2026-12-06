@@ -14,6 +14,7 @@ SALTS_BASE_PROFILES = {
     "windows-x64": ("windows-llvm-mingw-x64", "534100bbe0c53bdbb1a35edf98a62f1848969d2c669ba7b5c3068a564b0ee3a0"),
     "linux-x64": ("linux-clang-x64", "f34f669a24c76b7e417202d9ff307fc2bb3a52fcef8ef3fd62e128797599b82b"),
     "macos-arm64": ("macos-clang-arm64", "0fba02ef87e34e06b7b5bf64eaf45aeae3223a36d3ff7d6d24707f62d9f19e99"),
+    "android-x64": ("android-x64", "d6174cbc580d68f8f866d16899b3829467d9ab90f8078297bdb30b5a1357b012"),
 }
 CMETA_VERSION = "0.1.13"
 CMETA_COMMIT = "6ff225143afee9beb66270c0dcf7992cbf895a5d"
@@ -81,9 +82,10 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output", type=Path)
     parser.add_argument("--host", choices=SALTS_BASE_PROFILES, default="windows-x64")
+    parser.add_argument("--target", choices=["android-x64"])
     args = parser.parse_args()
     output = args.output.resolve()
     output.mkdir(parents=True, exist_ok=True)
-    restore_base(output, args.host)
+    restore_base(output, args.target or args.host)
     restore_cmeta(output)
     print(f"SaltsBase {SALTS_BASE_VERSION} and CMeta {CMETA_VERSION} are ready in {output}")
