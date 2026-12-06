@@ -360,22 +360,50 @@ namespace
         const std::size_t untransformed =
             count_bright_pixels(canvas, pixels, backend, width, height, 80, 6, 95, 32);
         canvas.present_frame();
-        if (pixels.size() != static_cast<std::size_t>(width) * height * 4U)
-            return false;
-        for (int y = 0; y < height; ++y)
-        {
-            for (int x = 0; x < width; ++x)
+        const auto proves_coverage = [&](const std::vector<std::uint8_t>& frame,
+                                         gcanvas::LayerPixelRect bounds) {
+            if (frame.size() != static_cast<std::size_t>(width) * height * 4U)
+                return false;
+            bool visible = false;
+            for (int y = 0; y < height; ++y)
             {
-                const auto pixel = sample_pixel(pixels, backend, width, height, x, y);
-                if ((pixel[0] || pixel[1] || pixel[2]) &&
-                    (x < covered.x0 || x >= covered.x1 || y < covered.y0 || y >= covered.y1))
+                for (int x = 0; x < width; ++x)
                 {
-                    std::cerr << backend << " rendered a glyph outside its physical bounds\n";
-                    return false;
+                    const auto pixel = sample_pixel(frame, backend, width, height, x, y);
+                    if (!(pixel[0] || pixel[1] || pixel[2]))
+                        continue;
+                    visible = true;
+                    if (x < bounds.x0 || x >= bounds.x1 || y < bounds.y0 || y >= bounds.y1)
+                        return false;
                 }
             }
+            return visible;
+        };
+        if (!proves_coverage(pixels, covered))
+        {
+            std::cerr << backend << " affine glyph bounds do not contain rendered pixels\n";
+            return false;
         }
         std::cout << backend << " affine glyph bounds contain all rendered pixels\n";
+
+        const auto offscreen = gcanvas::Transform::translation(-64.0f, 0.0f);
+        const gcanvas::Context::SampledQuadShadow shadow{82.0f, 0.0f, 2.0f, 0.0f, 1.0f, false};
+        const auto bounds_at = [&](const gcanvas::Transform& at) {
+            return canvas.text_quad_bounds("HI", font, 24, 0.0f, 4.0f, at);
+        };
+        const auto sampled = canvas.sampled_quad_bounds(offscreen, 0.0f, 1.0f, shadow, bounds_at);
+        if (!bounds_at(offscreen).empty() || sampled.empty())
+            throw std::runtime_error("Offscreen glyphs did not report their visible shadow");
+        canvas.set_clear_color(gcanvas::color(0, 0, 0, 255));
+        canvas.draw_text_shadow(0.0f, 4.0f, "HI", shadow.blur_radius, shadow.spread_radius,
+                                gcanvas::Transform::translation(shadow.offset_x, shadow.offset_y) *
+                                    offscreen);
+        canvas.draw_frame();
+        const auto shadow_pixels = canvas.read_pixels();
+        canvas.present_frame();
+        if (!proves_coverage(shadow_pixels, sampled))
+            throw std::runtime_error("Sampled glyph bounds do not contain rendered shadow pixels");
+        std::cout << backend << " offscreen glyph shadow bounds PASS\n";
         if (rotated < 8U || untransformed != 0U)
         {
             std::cerr << backend << " affine text coverage mismatch: rotated=" << rotated

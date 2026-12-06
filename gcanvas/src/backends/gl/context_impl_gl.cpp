@@ -300,36 +300,7 @@ namespace GCANVAS_GL_PROFILE_NAMESPACE
 
     void ContextImplGl::stroke_rect(float x, float y, float width, float height)
     {
-        ContextImplGl* impl = getImpl(this);
-
-        float lw = _line_width * impl->_metrics.scale_x * impl->_metrics.dpi_scale;
-        x += impl->_metrics.offset_x;
-        y += impl->_metrics.offset_y;
-        x = x * impl->_metrics.scale_x * impl->_metrics.dpi_scale;
-        y = y * impl->_metrics.scale_y * impl->_metrics.dpi_scale;
-        width = width * impl->_metrics.scale_x * impl->_metrics.dpi_scale;
-        height = height * impl->_metrics.scale_y * impl->_metrics.dpi_scale;
-
-        float xf = (x / _width);
-        float yf = (y / _height);
-        float widthf = (width / _width);
-        float heightf = (height / _height);
-
-        impl->storage.push_back({
-            _stroke_color,                                                          // color
-            {vec2(xf, yf) * 2.0f - vec2(1), vec2(xf + widthf, yf) * 2.0f - vec2(1), //
-             vec2(xf, yf + heightf) * 2.0f - vec2(1),                               //
-             vec2(xf + widthf, yf + heightf) * 2.0f - vec2(1)},                     // vertices
-            {0, 0, 0, 0},                                                           // border_radius
-            -1,                                                                     // sampler_index
-            0,                                                                      // use_tint
-            vec2(width, height),                                                    // resolution
-            {vec2(0), vec2(1)},                                                     // uvs
-            {lw, lw, lw, lw},                                                       // line_width
-            0,                                                                      // shadow_size
-            {0, 0, 0},                                                              // is_msdf
-        });
-        impl->queue_color_call();
+        stroke_rounded_rect(x, y, width, height, 0.0f, 0.0f, 0.0f, 0.0f);
     }
 
     void ContextImplGl::stroke_rounded_rect(float x, float y, float width, float height,
@@ -346,18 +317,8 @@ namespace GCANVAS_GL_PROFILE_NAMESPACE
         
         float lw = _line_width * impl->_metrics.scale_x * impl->_metrics.dpi_scale;
 
-        x += impl->_metrics.offset_x;
-        y += impl->_metrics.offset_y;
-        x *= impl->_metrics.scale_x * impl->_metrics.dpi_scale;
-        y *= impl->_metrics.scale_y * impl->_metrics.dpi_scale;
-        width *= impl->_metrics.scale_x * impl->_metrics.dpi_scale;
-        height *= impl->_metrics.scale_y * impl->_metrics.dpi_scale;
+        const auto quad = make_rect_quad(x, y, width, height);
 
-        float xf = (x / _width);
-        float yf = (y / _height);
-        float widthf = (width / _width);
-        float heightf = (height / _height);
-     
         float nwf = radius_nw  * (impl->_metrics.scale_x * impl->_metrics.dpi_scale);
         float nef = radius_ne  * (impl->_metrics.scale_x * impl->_metrics.dpi_scale);
         float sef = radius_se  * (impl->_metrics.scale_x * impl->_metrics.dpi_scale);
@@ -365,13 +326,11 @@ namespace GCANVAS_GL_PROFILE_NAMESPACE
 
         impl->storage.push_back({
             _stroke_color,                                                          // color
-            {vec2(xf, yf) * 2.0f - vec2(1), vec2(xf + widthf, yf) * 2.0f - vec2(1), //
-             vec2(xf, yf + heightf) * 2.0f - vec2(1),                               //
-             vec2(xf + widthf, yf + heightf) * 2.0f - vec2(1)},                     // vertices
+            {quad.top_left, quad.top_right, quad.bottom_left, quad.bottom_right},
             {nef, sef, nwf, swf},                                                   // border_radius
             -1,                                                                     // sampler_index
             0,                                                                      // use_tint
-            vec2(width, height),                                                    // resolution
+            quad.resolution,                                                    // resolution
             {vec2(0), vec2(1)},                                                     // uvs
             {lw, lw, lw, lw},                                                       // line_width
             0,                                                                      // shadow_size
@@ -386,26 +345,13 @@ namespace GCANVAS_GL_PROFILE_NAMESPACE
 
         float lw = _line_width * impl->_metrics.scale_x * impl->_metrics.dpi_scale;
 
-        x += impl->_metrics.offset_x;
-        y += impl->_metrics.offset_y;
-        x *= impl->_metrics.scale_x * impl->_metrics.dpi_scale;
-        y *= impl->_metrics.scale_y * impl->_metrics.dpi_scale;
-
-        float xf = ((x - radius * impl->_metrics.scale_x * impl->_metrics.dpi_scale) / _width);
-        float yf = ((y - radius * impl->_metrics.scale_y * impl->_metrics.dpi_scale) / _height);
-        float widthf =
-            ((radius * 2 * impl->_metrics.scale_x * impl->_metrics.dpi_scale) / _width);
-        float heightf =
-            ((radius * 2 * impl->_metrics.scale_y * impl->_metrics.dpi_scale) / _height);
-        float width = (radius * 2 * impl->_metrics.scale_x * impl->_metrics.dpi_scale);
-        
-        float radf = width/ 2.0f;
+        const auto quad = make_ellipse_quad(x, y, radius, radius);
+        const float width = quad.resolution.get_x();
+        const float radf = width * 0.5f;
 
         impl->storage.push_back({
             _stroke_color,                                                          // color
-            {vec2(xf, yf) * 2.0f - vec2(1), vec2(xf + widthf, yf) * 2.0f - vec2(1), //
-             vec2(xf, yf + heightf) * 2.0f - vec2(1),//
-             vec2(xf + widthf, yf + heightf) * 2.0f - vec2(1)},                     // vertices
+            {quad.top_left, quad.top_right, quad.bottom_left, quad.bottom_right},
             {radf, radf, radf, radf},                                               // border_radius
             -1,                                                                     // sampler_index
             0,                                                                      // use_tint
@@ -422,24 +368,13 @@ namespace GCANVAS_GL_PROFILE_NAMESPACE
     void ContextImplGl::stroke_ellipse(float x, float y, float radius_x, float radius_y)
     {
         ContextImplGl* impl = getImpl(this);
-        const float metric_x = impl->_metrics.scale_x * impl->_metrics.dpi_scale;
-        const float metric_y = impl->_metrics.scale_y * impl->_metrics.dpi_scale;
-        const float line_width = _line_width * (std::max)(metric_x, metric_y);
-        x = (x + impl->_metrics.offset_x) * metric_x;
-        y = (y + impl->_metrics.offset_y) * metric_y;
-        const float width = radius_x * 2.0f * metric_x;
-        const float height = radius_y * 2.0f * metric_y;
-        const float left = (x - width * 0.5f) / _width;
-        const float top = (y - height * 0.5f) / _height;
-        const float normalized_width = width / _width;
-        const float normalized_height = height / _height;
+        const float line_width = _line_width * (std::max)(
+            _metrics.scale_x * _metrics.dpi_scale, _metrics.scale_y * _metrics.dpi_scale);
+        const auto quad = make_ellipse_quad(x, y, radius_x, radius_y);
         impl->storage.push_back({
             _stroke_color,
-            {vec2(left, top) * 2.0f - vec2(1),
-             vec2(left + normalized_width, top) * 2.0f - vec2(1),
-             vec2(left, top + normalized_height) * 2.0f - vec2(1),
-             vec2(left + normalized_width, top + normalized_height) * 2.0f - vec2(1)},
-            {0, 0, 0, 0}, -1, 0, vec2(width, height), {vec2(0), vec2(1)},
+            {quad.top_left, quad.top_right, quad.bottom_left, quad.bottom_right},
+            {0, 0, 0, 0}, -1, 0, quad.resolution, {vec2(0), vec2(1)},
             {line_width, line_width, line_width, line_width}, 0,
             {0, 0, analytic_ellipse_stroke_effect},
         });
@@ -448,35 +383,7 @@ namespace GCANVAS_GL_PROFILE_NAMESPACE
 
     void ContextImplGl::fill_rect(float x, float y, float width, float height)
     {
-        ContextImplGl* impl = getImpl(this);
-        
-        x += impl->_metrics.offset_x;
-        y += impl->_metrics.offset_y;
-        x *= impl->_metrics.scale_x * impl->_metrics.dpi_scale;
-        y *= impl->_metrics.scale_y * impl->_metrics.dpi_scale;
-        width *= impl->_metrics.scale_x * impl->_metrics.dpi_scale;
-        height *= impl->_metrics.scale_y * impl->_metrics.dpi_scale;
-
-        float xf = (x / _width);
-        float yf = (y / _height);
-        float widthf = (width / _width);
-        float heightf = (height / _height);
-  
-        impl->storage.push_back({
-            _fill_color,                                                            // color
-            {vec2(xf, yf) * 2.0f - vec2(1), vec2(xf + widthf, yf) * 2.0f - vec2(1), //
-             vec2(xf, yf + heightf) * 2.0f - vec2(1),                               //
-             vec2(xf + widthf, yf + heightf) * 2.0f - vec2(1)},                     // vertices
-            {0, 0, 0, 0},                                                           // border_radius
-            -1,                                                                     // sampler_index
-            0,                                                                      // use_tint
-            vec2(width, height),                                                    // resolution
-            {vec2(0), vec2(1)},                                                     // uvs
-            {0, 0, 0, 0},                                                           // line_width
-            0,                                                                      // shadow_size
-            {0, 0, 0},                                                              // is_msdf
-        });
-        impl->queue_color_call();
+        fill_rounded_rect(x, y, width, height, 0.0f, 0.0f, 0.0f, 0.0f);
     }
 
     void ContextImplGl::fill_rounded_rect(float x, float y, float width, float height,
@@ -491,17 +398,7 @@ namespace GCANVAS_GL_PROFILE_NAMESPACE
     {
         ContextImplGl* impl = getImpl(this);
 
-        x += impl->_metrics.offset_x;
-        y += impl->_metrics.offset_y;
-        x *= impl->_metrics.scale_x * impl->_metrics.dpi_scale;
-        y *= impl->_metrics.scale_y * impl->_metrics.dpi_scale;
-        width *= impl->_metrics.scale_x * impl->_metrics.dpi_scale;
-        height *= impl->_metrics.scale_y * impl->_metrics.dpi_scale;
-
-        float xf = (x / _width);
-        float yf = (y / _height);
-        float widthf = (width / _width);
-        float heightf = (height / _height);
+        const auto quad = make_rect_quad(x, y, width, height);
 
         float nwf = radius_nw * (impl->_metrics.scale_x * impl->_metrics.dpi_scale);
         float nef = radius_ne * (impl->_metrics.scale_x * impl->_metrics.dpi_scale);
@@ -510,13 +407,11 @@ namespace GCANVAS_GL_PROFILE_NAMESPACE
 
         impl->storage.push_back({
             _fill_color,                                                            // color
-            {vec2(xf, yf) * 2.0f - vec2(1), vec2(xf + widthf, yf) * 2.0f - vec2(1), //
-             vec2(xf, yf + heightf) * 2.0f - vec2(1),                               //
-             vec2(xf + widthf, yf + heightf) * 2.0f - vec2(1)},                     // vertices
+            {quad.top_left, quad.top_right, quad.bottom_left, quad.bottom_right},
             {nef, sef, nwf, swf},                                                   // border_radius
             -1,                                                                     // sampler_index
             0,                                                                      // use_tint
-            vec2(width, height),                                                    // resolution
+            quad.resolution,                                                    // resolution
             {vec2(0), vec2(1)},                                                     // uvs
             {0, 0, 0, 0},                                                           // line_width
             0,                                                                      // shadow_size
@@ -529,26 +424,13 @@ namespace GCANVAS_GL_PROFILE_NAMESPACE
     {
         ContextImplGl* impl = getImpl(this);
 
-        x += impl->_metrics.offset_x;
-        y += impl->_metrics.offset_y;
-        x *= impl->_metrics.scale_x * impl->_metrics.dpi_scale;
-        y *= impl->_metrics.scale_y * impl->_metrics.dpi_scale;
-
-        float xf = ((x - radius * impl->_metrics.scale_x * impl->_metrics.dpi_scale) / _width);
-        float yf = ((y - radius * impl->_metrics.scale_y * impl->_metrics.dpi_scale) / _height);
-        float widthf =
-            ((radius * 2 * impl->_metrics.scale_x * impl->_metrics.dpi_scale) / _width);
-        float heightf =
-            ((radius * 2 * impl->_metrics.scale_y * impl->_metrics.dpi_scale) / _height);
-
-        float width = (radius * 2 * impl->_metrics.scale_x * impl->_metrics.dpi_scale);
-        float radf = width / 2.0f;
+        const auto quad = make_ellipse_quad(x, y, radius, radius);
+        const float width = quad.resolution.get_x();
+        const float radf = width * 0.5f;
 
         impl->storage.push_back({
             _fill_color,                                                            // color
-            {vec2(xf, yf) * 2.0f - vec2(1), vec2(xf + widthf, yf) * 2.0f - vec2(1), //
-             vec2(xf, yf + heightf) * 2.0f - vec2(1),                               //
-             vec2(xf + widthf, yf + heightf) * 2.0f - vec2(1)},                     // vertices
+            {quad.top_left, quad.top_right, quad.bottom_left, quad.bottom_right},
             {radf, radf, radf, radf},                                               // border_radius
             -1,                                                                     // sampler_index
             0,                                                                      // use_tint
@@ -565,23 +447,11 @@ namespace GCANVAS_GL_PROFILE_NAMESPACE
     void ContextImplGl::fill_ellipse(float x, float y, float radius_x, float radius_y)
     {
         ContextImplGl* impl = getImpl(this);
-        const float metric_x = impl->_metrics.scale_x * impl->_metrics.dpi_scale;
-        const float metric_y = impl->_metrics.scale_y * impl->_metrics.dpi_scale;
-        x = (x + impl->_metrics.offset_x) * metric_x;
-        y = (y + impl->_metrics.offset_y) * metric_y;
-        const float width = radius_x * 2.0f * metric_x;
-        const float height = radius_y * 2.0f * metric_y;
-        const float left = (x - width * 0.5f) / _width;
-        const float top = (y - height * 0.5f) / _height;
-        const float normalized_width = width / _width;
-        const float normalized_height = height / _height;
+        const auto quad = make_ellipse_quad(x, y, radius_x, radius_y);
         impl->storage.push_back({
             _fill_color,
-            {vec2(left, top) * 2.0f - vec2(1),
-             vec2(left + normalized_width, top) * 2.0f - vec2(1),
-             vec2(left, top + normalized_height) * 2.0f - vec2(1),
-             vec2(left + normalized_width, top + normalized_height) * 2.0f - vec2(1)},
-            {0, 0, 0, 0}, -1, 0, vec2(width, height), {vec2(0), vec2(1)},
+            {quad.top_left, quad.top_right, quad.bottom_left, quad.bottom_right},
+            {0, 0, 0, 0}, -1, 0, quad.resolution, {vec2(0), vec2(1)},
             {0, 0, 0, 0}, 0, {0, 0, analytic_ellipse_fill_effect},
         });
         impl->queue_color_call();

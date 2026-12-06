@@ -5,6 +5,8 @@
 #include <cstdint>
 #include <cstddef>
 #include <memory>
+#include <functional>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -421,6 +423,31 @@ namespace gcanvas
                                         int font_size, float x, float y,
                                         const Transform& transform = {}) const;
 
+        // Bounds of the emitted quads in physical root pixels with a two-pixel guard.
+        LayerPixelRect image_quad_bounds(float x, float y, float width, float height,
+                                         const Transform& transform = {}) const;
+        LayerPixelRect rect_quad_bounds(float x, float y, float width, float height) const;
+        LayerPixelRect ellipse_quad_bounds(float cx, float cy, float rx, float ry) const;
+
+        // Shadow values after the caller applies its affine scale. Alpha is in [0, 1].
+        struct SampledQuadShadow
+        {
+            float offset_x = 0;
+            float offset_y = 0;
+            float blur_radius = 0;
+            float spread_radius = 0;
+            float alpha = 0;
+            bool inset = false;
+        };
+
+        // Synchronously query root-clipped quad bounds at the original transform
+        // and each transform used by the current blur and outer-shadow kernels.
+        // The callback must leave the context's projection and frame state intact.
+        LayerPixelRect sampled_quad_bounds(
+            const Transform& transform, float blur_radius, float content_alpha,
+            const std::optional<SampledQuadShadow>& shadow,
+            const std::function<LayerPixelRect(const Transform&)>& bounds) const;
+
         virtual void set_clear_color(color color) = 0;
         virtual void set_rect_mask(float x, float y, float width, float height) = 0;
         /**
@@ -568,6 +595,10 @@ namespace gcanvas
         void validate_convex_mask(const std::vector<vec2>& vertices) const;
         ImageQuad make_image_quad(float x, float y, float width, float height,
                                   const Transform& transform) const;
+        ImageQuad make_rect_quad(float x, float y, float width, float height) const;
+        ImageQuad make_ellipse_quad(float cx, float cy, float rx, float ry) const;
+        ImageQuad make_device_quad(float x, float y, float width, float height) const;
+        LayerPixelRect quad_pixel_bounds(const ImageQuad& quad) const;
         ShadowQuad make_shadow_quad(float x, float y, float width, float height,
                                     float blur_radius) const;
         void validate_shadow_radii(float radius_nw, float radius_ne, float radius_se,
