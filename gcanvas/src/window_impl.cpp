@@ -31,6 +31,9 @@
 #define GLFW_INCLUDE_VULKAN
 #endif
 #include <GLFW/glfw3.h>
+#ifdef _MSC_VER
+#include <malloc.h>
+#endif
 #ifdef _WIN32
 #define GLFW_EXPOSE_NATIVE_WIN32
 #include <GLFW/glfw3native.h>
@@ -48,6 +51,22 @@ namespace gcanvas
     namespace
     {
         std::uint32_t window_count = 0;
+        std::uint32_t minimized_window_count = 0;
+
+        void trim_idle_process_memory() noexcept
+        {
+            if (window_count == 0 || minimized_window_count != window_count)
+                return;
+#ifdef _WIN32
+#ifdef _MSC_VER
+            _heapmin();
+#endif
+            HeapCompact(GetProcessHeap(), 0);
+            SetProcessWorkingSetSize(GetCurrentProcess(),
+                                     static_cast<SIZE_T>(-1),
+                                     static_cast<SIZE_T>(-1));
+#endif
+        }
 #ifdef GCANVAS_HAS_X11
         // X11 has one active pointer grab per server. Only gCanvas owns this
         // explicit grab on the GLFW connection, on the native owner thread.
@@ -1129,6 +1148,8 @@ namespace gcanvas
             glfwDestroyCursor(_custom_cursor);
 
         glfwDestroyWindow(_glfw_window);
+        if (_minimized && minimized_window_count > 0)
+            --minimized_window_count;
         --window_count;
 
         if (window_count == 0)
@@ -1368,7 +1389,15 @@ namespace gcanvas
     void on_window_iconify_impl(GLFWwindow* window, int iconified)
     {
         WindowImpl* winImpl = (WindowImpl*)glfwGetWindowUserPointer(window);
+        const bool was_minimized = winImpl->_minimized;
         winImpl->_minimized = (iconified == GLFW_TRUE);
+        if (winImpl->_minimized != was_minimized)
+        {
+            if (winImpl->_minimized)
+                ++minimized_window_count;
+            else if (minimized_window_count > 0)
+                --minimized_window_count;
+        }
         if (winImpl->_minimized)
         {
             release_pointer_capture_on_window_loss(winImpl);
@@ -1376,6 +1405,7 @@ namespace gcanvas
             {
                 winImpl->sync_framebuffer_extent(0, 0);
             }
+            trim_idle_process_memory();
             return;
         }
         winImpl->refresh_window_metrics();

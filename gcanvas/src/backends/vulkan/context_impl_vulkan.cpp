@@ -3263,8 +3263,32 @@ namespace gcanvas
         reset_transient_path_resources();
 #ifdef GCANVAS_ENABLE_SHADER_RUNTIME
         for (auto& frame : frameResources)
+        {
             release_layer_slot(frame);
+            if (frame.material_buffer != VK_NULL_HANDLE)
+            {
+                vmaDestroyBuffer(shared->allocator, frame.material_buffer,
+                                 frame.material_allocation);
+                frame.material_buffer = VK_NULL_HANDLE;
+                frame.material_allocation = nullptr;
+                frame.material_mapped_data = nullptr;
+                frame.material_capacity = 0;
+            }
+        }
 #endif
+        for (auto& frame : frameResources)
+        {
+            if (frame.storage_buffer != VK_NULL_HANDLE &&
+                frame.storage_capacity > initial_storage_capacity)
+            {
+                vmaDestroyBuffer(shared->allocator, frame.storage_buffer,
+                                 frame.storage_allocation);
+                frame.storage_buffer = VK_NULL_HANDLE;
+                frame.storage_allocation = nullptr;
+                frame.storage_mapped_data = nullptr;
+                frame.storage_capacity = 0;
+            }
+        }
         if (commandPool != VK_NULL_HANDLE && !commandBuffers.empty())
             vkFreeCommandBuffers(device, commandPool,
                                  static_cast<std::uint32_t>(commandBuffers.size()),

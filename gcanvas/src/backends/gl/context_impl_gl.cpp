@@ -1956,6 +1956,7 @@ namespace GCANVAS_GL_PROFILE_NAMESPACE
             if (_host.make_current != nullptr)
                 _host.make_current(_host.user_data);
             release_layer_targets();
+            glFinish();
             storage.shrink_to_fit();
             draw_call_indices.shrink_to_fit();
             path_draws.shrink_to_fit();
