@@ -138,7 +138,20 @@ constexpr bool plan_layer_regions(const LayerEffectPlan& effect, int width, int 
     }
     result.capture = needed[0];
     if (!result.output.empty())
+    {
         result.scratch_targets = cost.scratch_targets;
+        // A translated viewport preserves pixel centers but an odd viewport
+        // translation can change the rasterizer's 2x2 derivative groups.
+        // Align the allocation's X and both backend Y origins with the root
+        // lattice: Vulkan top-left uses y0; GL/GLES bottom-left uses
+        // height-y1. Only allocation expands, not capture/pass/output.
+        // All additional storage/clear work is charged below. These edges
+        // are already clipped to the surface; y1 can only increase when
+        // height-y1 is positive, so the operation cannot overflow.
+        result.allocation.x0 -= result.allocation.x0 % 2;
+        result.allocation.y0 -= result.allocation.y0 % 2;
+        result.allocation.y1 += (height - result.allocation.y1) % 2;
+    }
     if (!layer_rect_pixels(result.allocation, result.target_pixels) ||
         !checked_layer_product(result.target_pixels, 1U + result.scratch_targets,
                                result.scope_pixels) ||

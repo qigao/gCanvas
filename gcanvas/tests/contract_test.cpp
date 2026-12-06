@@ -254,12 +254,14 @@ bool verify_layer_regions()
     if (!plan_layer_regions(mixed,100,80,{30,25,50,45},whole,r) ||
         !(r.output == LayerPixelRect{20,15,60,55}) ||
         !(r.capture == LayerPixelRect{30,25,50,45}) ||
-        !(r.allocation == r.output) || r.target_pixels != 1600U ||
-        r.work_pixels != 68800U || r.scope_pixels != 3200U)
+        !(r.allocation == LayerPixelRect{20,14,60,56}) || r.target_pixels != 1680U ||
+        r.work_pixels != 72240U || r.scope_pixels != 3360U)
         return false;
     if (!plan_layer_regions(mixed,100,80,whole,{45,35,46,36},r) ||
         !(r.capture == LayerPixelRect{35,25,56,46}) ||
-        !(r.allocation == r.capture) ||
+        !(r.allocation == LayerPixelRect{34,24,56,46}) ||
+        r.target_pixels != 484U || r.scope_pixels != 968U ||
+        r.work_pixels != 20812U ||
         !(r.passes[0].output == LayerPixelRect{37,25,54,46}) ||
         !(r.passes[3].sample == LayerPixelRect{45,27,46,44}) ||
         !(r.passes[3].output == LayerPixelRect{45,35,46,36}))
@@ -288,6 +290,15 @@ bool verify_layer_regions()
     if (!plan_layer_regions(mixed,max,max,{max-2,max-2,max,max},
                             {max-1,max-1,max,max},r) ||
         r.allocation.x1 != max || r.allocation.y1 != max)
+        return false;
+
+    // Odd root height: align GL's bottom-origin offset, not the numeric
+    // top-left lower edge. Vulkan's y0 and both X origins are also even.
+    if (!plan_layer_regions(mixed,101,81,{30,25,50,45},{0,0,101,81},r) ||
+        !(r.output == LayerPixelRect{20,15,60,55}) ||
+        !(r.allocation == LayerPixelRect{20,14,60,55}) ||
+        r.target_pixels != 1640U || r.scope_pixels != 3280U ||
+        r.work_pixels != 70520U)
         return false;
 
     if (check_full_layer_budget(100,80,1,true,2,0,39,32000,312000) != LayerFrameBudget::Ok ||
@@ -329,6 +340,10 @@ bool verify_layer_regions()
                         const LayerPixelRect request{x0,y0,min_edge(x0+6,w),min_edge(y0+5,h)};
                         LayerRegionPlan local{};
                         if (!plan_layer_regions(effect,w,h,source,request,local))
+                            return false;
+                        if (!local.allocation.empty() &&
+                            (local.allocation.x0 % 2 || local.allocation.y0 % 2 ||
+                             (h - local.allocation.y1) % 2))
                             return false;
                         const auto actual = render_region_reference(effect,local);
                         const int lw = local.allocation.x1 - local.allocation.x0;
