@@ -4,6 +4,7 @@
 
 #include <ft2build.h>
 #include FT_FREETYPE_H
+#include <algorithm>
 #include <fstream>
 #include <math.h>
 #include <memory>
@@ -202,84 +203,155 @@ namespace gcanvas
         FT_Set_Pixel_Sizes(face, 0, LOADED_HEIGHT);
         const auto line_height = static_cast<float>(face->size->metrics.height >> 6);
 
-        // Estimate the allocation. The packer checks every actual bitmap.
-        const double max_dim = (1.0 + line_height) * ceil(sqrt(face->num_glyphs));
-        unsigned int tex_width = 16;
-        while (tex_width < max_dim && tex_width < detail::FontAtlasPacker::max_side)
-            tex_width <<= 1;
-
-        const auto buffer_size = static_cast<std::size_t>(tex_width) * tex_width * 4;
-        std::vector<unsigned char> pixels(buffer_size, 0);
-        detail::FontAtlasPacker packer(tex_width);
-        std::map<char32_t, character> characters;
-
-        FT_UInt gindex;
-        FT_ULong charcode = FT_Get_First_Char(face, &gindex);
         const bool is_color_font = FT_HAS_COLOR(face);
+        const unsigned int components = is_color_font ? 4U : 1U;
         const FT_Int32 flags = FT_LOAD_RENDER | (is_color_font ? FT_LOAD_COLOR : 0);
 
-        while (gindex != 0)
+        // Estimate a tight power-of-two atlas width using typical glyph aspect ratios,
+        // and crop the height to the actual packed rows so we never waste tens of MB
+        // on empty square padding.
+        const double estimated_area =
+            static_cast<double>(face->num_glyphs) * (line_height * 0.6 + 4.0) * (line_height + 4.0);
+        unsigned int tex_width = 64;
+        while (static_cast<double>(tex_width) * static_cast<double>(tex_width) < estimated_area &&
+               tex_width < detail::FontAtlasPacker::max_side)
+            tex_width <<= 1;
+
+        std::vector<unsigned char> pixels;
+        std::map<char32_t, character> characters;
+        unsigned int tex_height = 0;
+
+        for (;;)
         {
-            if (FT_Load_Glyph(face, gindex, flags))
-                throw std::runtime_error("Could not rasterize font glyph");
-            const FT_Bitmap* bmp = &face->glyph->bitmap;
-            const auto [pen_x, pen_y] = packer.place(bmp->width, bmp->rows);
+            pixels.clear();
+            characters.clear();
+            detail::FontAtlasPacker packer(tex_width, detail::FontAtlasPacker::max_side);
+            const unsigned int initial_rows = (std::min)(tex_width, 256U);
+            pixels.assign(static_cast<std::size_t>(tex_width) * initial_rows * components, 0);
 
-            if (bmp->pixel_mode == FT_PIXEL_MODE_BGRA)
+            bool overflowed = false;
+            FT_UInt gindex;
+            FT_ULong charcode = FT_Get_First_Char(face, &gindex);
+            while (gindex != 0)
             {
-                for (unsigned int row = 0; row < bmp->rows; ++row)
+                if (FT_Load_Glyph(face, gindex, flags))
+                    throw std::runtime_error("Could not rasterize font glyph");
+                const FT_Bitmap* bmp = &face->glyph->bitmap;
+                detail::FontAtlasPacker::Origin origin{};
+                try
                 {
-                    int y = pen_y + row;
-                    for (unsigned int col = 0; col < bmp->width; ++col)
+                    origin = packer.place(bmp->width, bmp->rows);
+                }
+                catch (const std::length_error&)
+                {
+                    if (tex_width < detail::FontAtlasPacker::max_side)
                     {
-                        int x = pen_x + col;
+                        overflowed = true;
+                        break;
+                    }
+                    throw;
+                }
+                const unsigned int pen_x = origin.x;
+                const unsigned int pen_y = origin.y;
 
-                        pixels[(y * tex_width + x) * 4 + 0] =
-                            bmp->buffer[row * bmp->pitch + col * 4 + 2];
-                        pixels[(y * tex_width + x) * 4 + 1] =
-                            bmp->buffer[row * bmp->pitch + col * 4 + 1];
-                        pixels[(y * tex_width + x) * 4 + 2] =
-                            bmp->buffer[row * bmp->pitch + col * 4 + 0];
-                        pixels[(y * tex_width + x) * 4 + 3] =
-                            bmp->buffer[row * bmp->pitch + col * 4 + 3];
+                const unsigned int required_height = packer.used_height();
+                const std::size_t required_bytes =
+                    static_cast<std::size_t>(tex_width) * required_height * components;
+                if (required_bytes > pixels.size())
+                {
+                    const unsigned int current_rows =
+                        static_cast<unsigned int>(pixels.size() / (static_cast<std::size_t>(tex_width) * components));
+                    const unsigned int next_rows = (std::min)(
+                        detail::FontAtlasPacker::max_side,
+                        (std::max)(required_height, current_rows * 2U));
+                    pixels.resize(static_cast<std::size_t>(tex_width) * next_rows * components, 0);
+                }
+
+                if (is_color_font && bmp->pixel_mode == FT_PIXEL_MODE_BGRA)
+                {
+                    for (unsigned int row = 0; row < bmp->rows; ++row)
+                    {
+                        const std::size_t y = static_cast<std::size_t>(pen_y + row);
+                        for (unsigned int col = 0; col < bmp->width; ++col)
+                        {
+                            const std::size_t x = static_cast<std::size_t>(pen_x + col);
+                            const std::size_t dst = (y * tex_width + x) * 4U;
+                            const std::size_t src =
+                                static_cast<std::size_t>(row) * static_cast<std::size_t>(bmp->pitch) +
+                                static_cast<std::size_t>(col) * 4U;
+                            pixels[dst + 0] = bmp->buffer[src + 2];
+                            pixels[dst + 1] = bmp->buffer[src + 1];
+                            pixels[dst + 2] = bmp->buffer[src + 0];
+                            pixels[dst + 3] = bmp->buffer[src + 3];
+                        }
                     }
                 }
-            }
-            else
-            {
-                for (unsigned int row = 0; row < bmp->rows; ++row)
+                else if (is_color_font)
                 {
-                    int y = pen_y + row;
-                    for (unsigned int col = 0; col < bmp->width; ++col)
+                    for (unsigned int row = 0; row < bmp->rows; ++row)
                     {
-                        int x = pen_x + col;
-
-                        unsigned char p = bmp->buffer[row * bmp->pitch + col];
-                        pixels[(y * tex_width + x) * 4 + 0] = p;
-                        pixels[(y * tex_width + x) * 4 + 1] = p;
-                        pixels[(y * tex_width + x) * 4 + 2] = p;
-                        pixels[(y * tex_width + x) * 4 + 3] = p;
+                        const std::size_t y = static_cast<std::size_t>(pen_y + row);
+                        for (unsigned int col = 0; col < bmp->width; ++col)
+                        {
+                            const std::size_t x = static_cast<std::size_t>(pen_x + col);
+                            const unsigned char p =
+                                bmp->buffer[row * bmp->pitch + col];
+                            const std::size_t dst = (y * tex_width + x) * 4U;
+                            pixels[dst + 0] = p;
+                            pixels[dst + 1] = p;
+                            pixels[dst + 2] = p;
+                            pixels[dst + 3] = p;
+                        }
                     }
                 }
+                else
+                {
+                    for (unsigned int row = 0; row < bmp->rows; ++row)
+                    {
+                        const std::size_t y = static_cast<std::size_t>(pen_y + row);
+                        for (unsigned int col = 0; col < bmp->width; ++col)
+                        {
+                            const std::size_t x = static_cast<std::size_t>(pen_x + col);
+                            pixels[y * tex_width + x] = bmp->buffer[row * bmp->pitch + col];
+                        }
+                    }
+                }
+
+                character character = {
+                    vec2((float)(face->glyph->bitmap.width), (float)(bmp->rows)),
+                    vec2((float)(face->glyph->bitmap_left), (float)(face->glyph->bitmap_top)),
+                    vec2((float)(pen_x), (float)(pen_y)), (int)(face->glyph->advance.x >> 6),
+                    (bmp->pixel_mode >= FT_PIXEL_MODE_LCD)
+                };
+
+                characters.emplace(static_cast<char32_t>(charcode), character);
+                charcode = FT_Get_Next_Char(face, charcode, &gindex);
             }
 
-            character character = {
-                vec2((float)(face->glyph->bitmap.width), (float)(bmp->rows)),
-                vec2((float)(face->glyph->bitmap_left), (float)(face->glyph->bitmap_top)),
-                vec2((float)(pen_x), (float)(pen_y)), (int)(face->glyph->advance.x >> 6),
-                (bmp->pixel_mode >= FT_PIXEL_MODE_LCD)
-            };
+            if (overflowed)
+            {
+                tex_width = (std::min)(tex_width << 1, detail::FontAtlasPacker::max_side);
+                continue;
+            }
 
-            characters.emplace(static_cast<char32_t>(charcode), character);
-            charcode = FT_Get_Next_Char(face, charcode, &gindex);
+            tex_height = (std::max)(16U, packer.used_height());
+            pixels.resize(static_cast<std::size_t>(tex_width) * tex_height * components);
+            break;
         }
 
-        auto atlas = create_atlas(tex_width, tex_width, 4, pixels.data());
+        auto atlas = create_atlas(static_cast<int>(tex_width), static_cast<int>(tex_height),
+                                  static_cast<int>(components), pixels.data());
         _name.swap(name);
         _characters.swap(characters);
         _line_height = line_height;
         _is_color_font = is_color_font;
         _texture_atlas = std::move(atlas);
+    }
+
+    void Font::release_atlas_pixels() noexcept
+    {
+        if (_texture_atlas != nullptr)
+            _texture_atlas->release_cpu_pixels();
     }
 
     int Font::fit_one_substring(std::u32string text, int width, int font_size) const

@@ -408,6 +408,7 @@ namespace GCANVAS_GL_PROFILE_NAMESPACE
         void register_font(Font* font) override;
         void update_image(Image* image) override;
         void prepare() override;
+        bool is_surface_suspended() const noexcept override { return headless; }
         void submit_path_geometry(const detail::PathGeometry& geometry) override;
         void draw_tessellated_path_blur(const Path& path, const Paint& paint,
                                         float line_width, const ShadowKernel& kernel,

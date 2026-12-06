@@ -1951,6 +1951,22 @@ namespace GCANVAS_GL_PROFILE_NAMESPACE
         if (width == 0 || height == 0)
         {
             impl->headless = true;
+            impl->clear_draw_queue();
+            reset_transient_path_resources();
+            if (_host.make_current != nullptr)
+                _host.make_current(_host.user_data);
+            release_layer_targets();
+            storage.shrink_to_fit();
+            draw_call_indices.shrink_to_fit();
+            path_draws.shrink_to_fit();
+            path_erode_draws.shrink_to_fit();
+            path_inset_draws.shrink_to_fit();
+            convex_mask_draws.shrink_to_fit();
+            scissor_primitives.shrink_to_fit();
+#if defined(GCANVAS_ENABLE_SHADER_RUNTIME)
+            image_material_draws.shrink_to_fit();
+            image_parameter_bytes.shrink_to_fit();
+#endif
         }
         else
         {
@@ -2097,6 +2113,8 @@ namespace GCANVAS_GL_PROFILE_NAMESPACE
 
     void ContextImplGl::submit_path_geometry(const detail::PathGeometry& geometry)
     {
+        if (headless)
+            return;
         ContextImplGl* impl = getImpl(this);
         const std::size_t required = geometry.mask_quads.size() + 1U;
         if (required > static_cast<std::size_t>(std::numeric_limits<int>::max()) ||
@@ -2899,7 +2917,7 @@ void main() {
         glBindBuffer(GL_UNIFORM_BUFFER, storageBuffer);
         glBufferData(GL_UNIFORM_BUFFER,
                      MAX_UNIFORM_RECT_PER_BLOCK_COUNT * sizeof(uniform_rect), storage.data(),
-                     GL_DYNAMIC_COPY);
+                     GL_STREAM_DRAW);
         glBindBufferBase(GL_UNIFORM_BUFFER, renderer_uniform_binding, storageBuffer);
         glBindBuffer(GL_UNIFORM_BUFFER, 0);
     }

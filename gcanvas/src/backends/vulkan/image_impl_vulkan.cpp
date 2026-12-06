@@ -71,8 +71,6 @@ namespace gcanvas
         VkDevice device = VulkanSharedInfo::getInstance()->device;
         VmaAllocator allocator = VulkanSharedInfo::getInstance()->allocator;
 
-        if (_stagingBuffer != VK_NULL_HANDLE)
-            vmaDestroyBuffer(allocator, _stagingBuffer, _stagingAllocation);
         if (_sampler != VK_NULL_HANDLE)
             vkDestroySampler(device, _sampler, nullptr);
         if (_imageView != VK_NULL_HANDLE)
@@ -87,6 +85,22 @@ namespace gcanvas
         }
     }
 
+    namespace
+    {
+        struct StagingBufferGuard
+        {
+            VmaAllocator allocator = nullptr;
+            VkBuffer buffer = VK_NULL_HANDLE;
+            VmaAllocation allocation = nullptr;
+
+            ~StagingBufferGuard() noexcept
+            {
+                if (buffer != VK_NULL_HANDLE)
+                    vmaDestroyBuffer(allocator, buffer, allocation);
+            }
+        };
+    }
+
     void ImageImplVulkan::upload(const VkCommandPool& commandPool, const VkQueue& queue)
     {
         if (_data == nullptr)
@@ -95,18 +109,20 @@ namespace gcanvas
         VkDevice device = VulkanSharedInfo::getInstance()->device;
         VmaAllocator allocator = VulkanSharedInfo::getInstance()->allocator;
 
-        VkDeviceSize actualImageSize = _width * _height * (_components == 1 ? 1 : 4);
+        const VkDeviceSize actualImageSize =
+            static_cast<VkDeviceSize>(_width) * static_cast<VkDeviceSize>(_height) *
+            (_components == 1 ? 1U : 4U);
 
-        vku::create_buffer(actualImageSize, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, _stagingBuffer,
+        StagingBufferGuard staging{allocator};
+        vku::create_buffer(actualImageSize, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, staging.buffer,
                            VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
                                VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
-                           _stagingAllocation);
+                           staging.allocation);
 
-        void* rawData;
-        vku::err_check(vmaMapMemory(allocator, _stagingAllocation, &rawData));
-        // std::memset(rawData, 0, imageSize);
-        std::memcpy(rawData, _padded_data, actualImageSize);
-        vmaUnmapMemory(allocator, _stagingAllocation);
+        void* rawData = nullptr;
+        vku::err_check(vmaMapMemory(allocator, staging.allocation, &rawData));
+        std::memcpy(rawData, _padded_data, static_cast<std::size_t>(actualImageSize));
+        vmaUnmapMemory(allocator, staging.allocation);
 
         VkImageCreateInfo imageCreateInfo{};
         imageCreateInfo.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
@@ -114,19 +130,20 @@ namespace gcanvas
         imageCreateInfo.flags = 0;
         imageCreateInfo.imageType = VK_IMAGE_TYPE_2D;
         imageCreateInfo.format = _format;
-        imageCreateInfo.extent.width = _width;
-        imageCreateInfo.extent.height = _height;
+        imageCreateInfo.extent.width = static_cast<uint32_t>(_width);
+        imageCreateInfo.extent.height = static_cast<uint32_t>(_height);
         imageCreateInfo.extent.depth = 1;
         imageCreateInfo.mipLevels = _mipLevels;
         imageCreateInfo.arrayLayers = 1;
         imageCreateInfo.samples = VK_SAMPLE_COUNT_1_BIT;
-        imageCreateInfo.tiling = _mipLevels > 1 ? VK_IMAGE_TILING_OPTIMAL : VK_IMAGE_TILING_OPTIMAL;
+        imageCreateInfo.tiling = VK_IMAGE_TILING_OPTIMAL;
         imageCreateInfo.usage = VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT |
                                 VK_IMAGE_USAGE_SAMPLED_BIT;
         imageCreateInfo.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
         imageCreateInfo.queueFamilyIndexCount = 0;
         imageCreateInfo.pQueueFamilyIndices = nullptr;
-        imageCreateInfo.initialLayout = _imageLayout;
+        imageCreateInfo.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+        _imageLayout = VK_IMAGE_LAYOUT_UNDEFINED;
 
         VmaAllocationCreateInfo allocationCreateInfo{};
         allocationCreateInfo.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
@@ -134,17 +151,22 @@ namespace gcanvas
         vku::err_check(vmaCreateImage(allocator, &imageCreateInfo, &allocationCreateInfo, &_image,
                                       &_allocation, nullptr));
 
-        change_layout(commandPool, queue, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
-        write_buffer(commandPool, queue, _stagingBuffer);
-
-        if (_mipLevels <= 1)
+        VkCommandBuffer commandBuffer = vku::beginSingleTimeCommands(commandPool);
+        try
         {
-            change_layout(commandPool, queue, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+            record_layout_transition(commandBuffer, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+            record_copy_buffer(commandBuffer, staging.buffer);
+            if (_mipLevels > 1)
+                record_generate_mipmaps(commandBuffer, _format);
+            else
+                record_layout_transition(commandBuffer, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
         }
-        if (_mipLevels > 1)
+        catch (...)
         {
-            generate_mipmaps(commandPool, queue, _format);
+            vkFreeCommandBuffers(device, commandPool, 1, &commandBuffer);
+            throw;
         }
+        vku::endSingleTimeCommands(commandBuffer, commandPool, queue);
 
         VkImageViewCreateInfo imageViewCreateInfo{};
         imageViewCreateInfo.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
@@ -204,36 +226,45 @@ namespace gcanvas
 
     void ImageImplVulkan::upload_update(const VkCommandPool& commandPool, const VkQueue& queue)
     {
+        VkDevice device = VulkanSharedInfo::getInstance()->device;
         VmaAllocator allocator = VulkanSharedInfo::getInstance()->allocator;
-        //_imageLayout = VK_IMAGE_LAYOUT_PREINITIALIZED;
 
         pad_data();
-        VkDeviceSize actualImageSize = _width * _height * (_components == 1 ? 1 : 4);
+        const VkDeviceSize actualImageSize =
+            static_cast<VkDeviceSize>(_width) * static_cast<VkDeviceSize>(_height) *
+            (_components == 1 ? 1U : 4U);
 
-        void* rawData;
-        vku::err_check(vmaMapMemory(allocator, _stagingAllocation, &rawData));
-        // std::memset(rawData, 0, imageSize);
-        std::memcpy(rawData, _padded_data, actualImageSize);
-        vmaUnmapMemory(allocator, _stagingAllocation);
+        StagingBufferGuard staging{allocator};
+        vku::create_buffer(actualImageSize, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, staging.buffer,
+                           VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
+                               VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
+                           staging.allocation);
 
-        change_layout(commandPool, queue, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
-        write_buffer(commandPool, queue, _stagingBuffer);
+        void* rawData = nullptr;
+        vku::err_check(vmaMapMemory(allocator, staging.allocation, &rawData));
+        std::memcpy(rawData, _padded_data, static_cast<std::size_t>(actualImageSize));
+        vmaUnmapMemory(allocator, staging.allocation);
 
-        if (_mipLevels <= 1)
+        VkCommandBuffer commandBuffer = vku::beginSingleTimeCommands(commandPool);
+        try
         {
-            change_layout(commandPool, queue, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+            record_layout_transition(commandBuffer, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+            record_copy_buffer(commandBuffer, staging.buffer);
+            if (_mipLevels > 1)
+                record_generate_mipmaps(commandBuffer, _format);
+            else
+                record_layout_transition(commandBuffer, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
         }
-        if (_mipLevels > 1)
+        catch (...)
         {
-            generate_mipmaps(commandPool, queue, _format);
+            vkFreeCommandBuffers(device, commandPool, 1, &commandBuffer);
+            throw;
         }
+        vku::endSingleTimeCommands(commandBuffer, commandPool, queue);
     }
 
-    void ImageImplVulkan::write_buffer(const VkCommandPool& commandPool, const VkQueue& queue,
-                                       VkBuffer buffer)
+    void ImageImplVulkan::record_copy_buffer(VkCommandBuffer commandBuffer, VkBuffer buffer)
     {
-        VkCommandBuffer commandBuffer = vku::beginSingleTimeCommands(commandPool);
-
         VkBufferImageCopy bufferImageCopy{};
         bufferImageCopy.bufferOffset = 0;
         bufferImageCopy.bufferRowLength = 0;
@@ -247,22 +278,19 @@ namespace gcanvas
 
         vkCmdCopyBufferToImage(commandBuffer, buffer, _image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
                                1, &bufferImageCopy);
-
-        vku::endSingleTimeCommands(commandBuffer, commandPool, queue);
     }
 
-    void ImageImplVulkan::change_layout(const VkCommandPool& commandPool, const VkQueue& queue,
-                                        const VkImageLayout& layout)
+    void ImageImplVulkan::record_layout_transition(VkCommandBuffer commandBuffer,
+                                                   VkImageLayout layout)
     {
-        VkCommandBuffer commandBuffer = vku::beginSingleTimeCommands(commandPool);
-
         VkPipelineStageFlags sourceStage{};
         VkPipelineStageFlags destinationStage{};
 
         VkImageMemoryBarrier imageMemoryBarrier{};
         imageMemoryBarrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
         imageMemoryBarrier.pNext = nullptr;
-        if (_imageLayout == VK_IMAGE_LAYOUT_PREINITIALIZED &&
+        if ((_imageLayout == VK_IMAGE_LAYOUT_UNDEFINED ||
+             _imageLayout == VK_IMAGE_LAYOUT_PREINITIALIZED) &&
             layout == VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL)
         {
             imageMemoryBarrier.srcAccessMask = 0;
@@ -291,7 +319,6 @@ namespace gcanvas
         }
         else
         {
-            // Shouldn't land here
             std::cerr << "Something went wrong while uploading image" << std::endl;
         }
         imageMemoryBarrier.oldLayout = _imageLayout;
@@ -308,13 +335,11 @@ namespace gcanvas
         vkCmdPipelineBarrier(commandBuffer, sourceStage, destinationStage, 0, 0, nullptr, 0,
                              nullptr, 1, &imageMemoryBarrier);
 
-        vku::endSingleTimeCommands(commandBuffer, commandPool, queue);
-
         _imageLayout = layout;
     }
 
-    void ImageImplVulkan::generate_mipmaps(const VkCommandPool& commandPool, const VkQueue& queue,
-                                           const VkFormat& format)
+    void ImageImplVulkan::record_generate_mipmaps(VkCommandBuffer commandBuffer,
+                                                  const VkFormat& format)
     {
         VkPhysicalDevice physical_device = VulkanSharedInfo::getInstance()->bestPhysicalDevice;
 
@@ -327,8 +352,6 @@ namespace gcanvas
         {
             throw std::runtime_error("texture image format does not support linear blitting!");
         }
-
-        VkCommandBuffer commandBuffer = vku::beginSingleTimeCommands(commandPool);
 
         VkImageMemoryBarrier barrier{};
         barrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
@@ -398,7 +421,7 @@ namespace gcanvas
                              VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0, 0, nullptr, 0, nullptr, 1,
                              &barrier);
 
-        vku::endSingleTimeCommands(commandBuffer, commandPool, queue);
+        _imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
     }
 
     VkSampler ImageImplVulkan::get_sampler()

@@ -1234,6 +1234,8 @@ namespace gcanvas
         if (width == 0 || height == 0)
         {
             impl->headless = true;
+            impl->clear_draw_queue();
+            impl->release_swapchain_targets();
         }
         else
         {
@@ -1439,6 +1441,8 @@ namespace gcanvas
 
     void ContextImplVulkan::submit_path_geometry(const detail::PathGeometry& geometry)
     {
+        if (headless)
+            return;
         ContextImplVulkan* impl = getImpl(this);
         const std::size_t required = geometry.mask_quads.size() + 1U;
         if (required > std::numeric_limits<std::uint32_t>::max() ||
@@ -2098,6 +2102,8 @@ namespace gcanvas
     void ContextImplVulkan::create_render_pass()
     {
         renderPass = create_target_render_pass(false);
+        renderPassImageFormat = selectedImageFormat;
+        renderPassStencilFormat = stencilFormat;
     }
 
     VkRenderPass ContextImplVulkan::create_target_render_pass(bool resume, bool segmented)
@@ -3245,6 +3251,52 @@ namespace gcanvas
         dummy->upload(commandPool, queue);
     }
 
+    void ContextImplVulkan::release_swapchain_targets() noexcept
+    {
+        if (external_target_ != nullptr)
+            return;
+        VulkanSharedInfo* shared = VulkanSharedInfo::getInstance();
+        const VkDevice device = shared->device;
+        vkDeviceWaitIdle(device);
+        reset_frame_state();
+        swapchain_suboptimal = false;
+        reset_transient_path_resources();
+#ifdef GCANVAS_ENABLE_SHADER_RUNTIME
+        for (auto& frame : frameResources)
+            release_layer_slot(frame);
+#endif
+        if (commandPool != VK_NULL_HANDLE && !commandBuffers.empty())
+            vkFreeCommandBuffers(device, commandPool,
+                                 static_cast<std::uint32_t>(commandBuffers.size()),
+                                 commandBuffers.data());
+        for (VkFramebuffer framebuffer : frameBuffers)
+            if (framebuffer != VK_NULL_HANDLE)
+                vkDestroyFramebuffer(device, framebuffer, nullptr);
+        destroy_stencil_resources();
+        for (VkImageView image_view : imageViews)
+            if (image_view != VK_NULL_HANDLE)
+                vkDestroyImageView(device, image_view, nullptr);
+        if (swapchain != VK_NULL_HANDLE)
+        {
+            vkDestroySwapchainKHR(device, swapchain, nullptr);
+            swapchain = VK_NULL_HANDLE;
+        }
+        commandBuffers.clear();
+        frameBuffers.clear();
+        imageViews.clear();
+        swapchainImages.clear();
+        imagesInFlight.clear();
+        swapchainImageCount = 0;
+        swapchainExtent = {};
+        storage.shrink_to_fit();
+        path_draws.shrink_to_fit();
+        path_sample_offsets.shrink_to_fit();
+#ifdef GCANVAS_ENABLE_SHADER_RUNTIME
+        material_image_draws_.shrink_to_fit();
+        material_parameters_.shrink_to_fit();
+#endif
+    }
+
     void ContextImplVulkan::update_swapchain(uint32_t width, uint32_t height)
     {
         if (resizing)
@@ -3252,6 +3304,20 @@ namespace gcanvas
         resizing = true;
         try
         {
+            VkSurfaceCapabilitiesKHR capabilities{};
+            vku::err_check(vkGetPhysicalDeviceSurfaceCapabilitiesKHR(
+                VulkanSharedInfo::getInstance()->bestPhysicalDevice, surface, &capabilities));
+            if ((capabilities.currentExtent.width != std::numeric_limits<std::uint32_t>::max() &&
+                 (capabilities.currentExtent.width == 0 || capabilities.currentExtent.height == 0)) ||
+                width == 0 || height == 0)
+            {
+                headless = true;
+                clear_draw_queue();
+                release_swapchain_targets();
+                resizing = false;
+                return;
+            }
+
             this->_width = width;
             this->_height = height;
 
@@ -3272,26 +3338,18 @@ namespace gcanvas
                 frame.render_fence = VK_NULL_HANDLE;
                 frame.image_available = VK_NULL_HANDLE;
                 frame.rendering_complete = VK_NULL_HANDLE;
+#ifdef GCANVAS_ENABLE_SHADER_RUNTIME
+                release_layer_slot(frame);
+#endif
             }
             imagesInFlight.clear();
-            if (commandPool != VK_NULL_HANDLE)
-            {
-                if (!commandBuffers.empty())
-                    vkFreeCommandBuffers(device, commandPool,
-                                         static_cast<std::uint32_t>(commandBuffers.size()),
-                                         commandBuffers.data());
-                vkDestroyCommandPool(device, commandPool, nullptr);
-                commandPool = VK_NULL_HANDLE;
-            }
+            if (commandPool != VK_NULL_HANDLE && !commandBuffers.empty())
+                vkFreeCommandBuffers(device, commandPool,
+                                     static_cast<std::uint32_t>(commandBuffers.size()),
+                                     commandBuffers.data());
             for (VkFramebuffer framebuffer : frameBuffers)
                 if (framebuffer != VK_NULL_HANDLE)
                     vkDestroyFramebuffer(device, framebuffer, nullptr);
-            destroy_pipeline_resources();
-            if (renderPass != VK_NULL_HANDLE)
-            {
-                vkDestroyRenderPass(device, renderPass, nullptr);
-                renderPass = VK_NULL_HANDLE;
-            }
             destroy_stencil_resources();
             for (VkImageView image_view : imageViews)
                 if (image_view != VK_NULL_HANDLE)
@@ -3305,13 +3363,27 @@ namespace gcanvas
             const VkSwapchainKHR old_swapchain = swapchain;
 
             create_swapchain();
-            vkDestroySwapchainKHR(device, old_swapchain, nullptr);
+            if (old_swapchain != VK_NULL_HANDLE)
+                vkDestroySwapchainKHR(device, old_swapchain, nullptr);
             create_image_views();
             create_stencil_resources();
-            create_render_pass();
-            create_pipeline();
+            const bool formats_changed = renderPass == VK_NULL_HANDLE ||
+                                         selectedImageFormat != renderPassImageFormat ||
+                                         stencilFormat != renderPassStencilFormat;
+            if (formats_changed)
+            {
+                destroy_pipeline_resources();
+                if (renderPass != VK_NULL_HANDLE)
+                {
+                    vkDestroyRenderPass(device, renderPass, nullptr);
+                    renderPass = VK_NULL_HANDLE;
+                }
+                create_render_pass();
+                create_pipeline();
+            }
             create_framebuffer();
-            create_command_pool();
+            if (commandPool == VK_NULL_HANDLE)
+                create_command_pool();
             create_command_buffers();
             create_semaphores();
             resizing = false;
@@ -3548,23 +3620,69 @@ namespace gcanvas
                                       indexBufferAllocation, commandPool, queue);
     }
 
+    void ContextImplVulkan::ensure_storage_capacity(frame_resources& frame,
+                                                    std::size_t required_rects)
+    {
+        if (required_rects > uniform_rect_capacity)
+            throw std::logic_error("Vulkan draw storage invariant violated");
+        if (required_rects <= frame.storage_capacity && frame.storage_buffer != VK_NULL_HANDLE)
+            return;
+
+        std::size_t target_capacity =
+            frame.storage_capacity == 0U ? initial_storage_capacity : frame.storage_capacity;
+        while (target_capacity < required_rects)
+            target_capacity = (std::min)(uniform_rect_capacity, target_capacity * 2U);
+        target_capacity = (std::max)(target_capacity, required_rects);
+
+        const VkDeviceSize target_bytes =
+            static_cast<VkDeviceSize>(target_capacity) * sizeof(uniform_rect);
+        VkBuffer new_buffer = VK_NULL_HANDLE;
+        VmaAllocation new_allocation = nullptr;
+        VmaAllocationInfo allocation_info{};
+        vku::create_buffer(target_bytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, new_buffer,
+                           VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
+                               VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
+                           new_allocation, VMA_ALLOCATION_CREATE_MAPPED_BIT, &allocation_info);
+        if (allocation_info.pMappedData == nullptr)
+        {
+            vmaDestroyBuffer(VulkanSharedInfo::getInstance()->allocator, new_buffer,
+                             new_allocation);
+            throw std::runtime_error("Vulkan storage buffer persistent mapping is unavailable");
+        }
+        if (frame.storage_buffer != VK_NULL_HANDLE)
+        {
+            vmaDestroyBuffer(VulkanSharedInfo::getInstance()->allocator, frame.storage_buffer,
+                             frame.storage_allocation);
+        }
+        frame.storage_buffer = new_buffer;
+        frame.storage_allocation = new_allocation;
+        frame.storage_mapped_data = allocation_info.pMappedData;
+        frame.storage_capacity = target_capacity;
+
+        if (frame.descriptor_set != VK_NULL_HANDLE)
+        {
+            VkDescriptorBufferInfo storage_info{};
+            storage_info.buffer = frame.storage_buffer;
+            storage_info.range = target_bytes;
+
+            VkWriteDescriptorSet storage_write{};
+            storage_write.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+            storage_write.dstSet = frame.descriptor_set;
+            storage_write.dstBinding = 0;
+            storage_write.descriptorCount = 1;
+            storage_write.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+            storage_write.pBufferInfo = &storage_info;
+            vkUpdateDescriptorSets(VulkanSharedInfo::getInstance()->device, 1, &storage_write, 0,
+                                   nullptr);
+        }
+    }
+
     void ContextImplVulkan::create_storage_buffer()
     {
         const std::size_t frame_count = external_target_ == nullptr ? frames_in_flight : 1U;
         for (std::size_t frame_index = 0; frame_index < frame_count; ++frame_index)
         {
-            frame_resources& frame = frameResources[frame_index];
-            VmaAllocationInfo allocation_info{};
-            vku::create_buffer(uniform_rect_buffer_size, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
-                               frame.storage_buffer,
-                               VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
-                                   VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
-                               frame.storage_allocation, VMA_ALLOCATION_CREATE_MAPPED_BIT,
-                               &allocation_info);
-            frame.storage_mapped_data = allocation_info.pMappedData;
-            if (frame.storage_mapped_data == nullptr)
-                throw std::runtime_error(
-                    "Vulkan storage buffer persistent mapping is unavailable");
+            ensure_storage_capacity(frameResources[frame_index], initial_storage_capacity);
         }
     }
 
@@ -3661,7 +3779,8 @@ namespace gcanvas
 
             VkDescriptorBufferInfo storage_info{};
             storage_info.buffer = frame.storage_buffer;
-            storage_info.range = uniform_rect_buffer_size;
+            storage_info.range =
+                static_cast<VkDeviceSize>(frame.storage_capacity) * sizeof(uniform_rect);
 
             VkWriteDescriptorSet storage_write{};
             storage_write.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
@@ -3690,11 +3809,13 @@ namespace gcanvas
     {
         if (storage.size() > uniform_rect_capacity)
             throw std::logic_error("Vulkan draw storage invariant violated");
+        ensure_storage_capacity(frame, storage.size());
         const VkDeviceSize bufferSize = storage.size() * sizeof(uniform_rect);
 
         if (frame.storage_mapped_data == nullptr)
             throw std::logic_error("Vulkan storage buffer is not mapped");
-        std::memcpy(frame.storage_mapped_data, storage.data(), bufferSize);
+        if (bufferSize > 0)
+            std::memcpy(frame.storage_mapped_data, storage.data(), bufferSize);
 #ifdef GCANVAS_ENABLE_SHADER_RUNTIME
         update_material_storage(frame);
 #endif

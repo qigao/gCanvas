@@ -65,6 +65,7 @@ namespace gcanvas
 #endif
 
         static constexpr std::size_t uniform_rect_capacity = 65536U * 2U;
+        static constexpr std::size_t initial_storage_capacity = 1024U;
         static constexpr VkDeviceSize uniform_rect_buffer_size =
             uniform_rect_capacity * sizeof(uniform_rect);
         // A submitted slot remains immutable until its fence signals; two slots let CPU recording
@@ -113,6 +114,7 @@ namespace gcanvas
             VkBuffer storage_buffer = VK_NULL_HANDLE;
             VmaAllocation storage_allocation = nullptr;
             void* storage_mapped_data = nullptr;
+            std::size_t storage_capacity = 0U;
             VkDescriptorSet descriptor_set = VK_NULL_HANDLE;
             VkSemaphore image_available = VK_NULL_HANDLE;
             VkSemaphore rendering_complete = VK_NULL_HANDLE;
@@ -276,6 +278,8 @@ namespace gcanvas
         const TargetAlphaMode target_alpha_ = TargetAlphaMode::CanvasAdditive;
         void validate_capture_target() const;
         VkFormat selectedImageFormat;
+        VkFormat renderPassImageFormat = VK_FORMAT_UNDEFINED;
+        VkFormat renderPassStencilFormat = VK_FORMAT_UNDEFINED;
         VkExtent2D swapchainExtent{};
 
         VkSurfaceKHR surface{};
@@ -489,6 +493,8 @@ namespace gcanvas
         void create_command_buffers();
         void create_index_buffers();
         void create_storage_buffer();
+        void ensure_storage_capacity(frame_resources& frame, std::size_t required_rects);
+        void release_swapchain_targets() noexcept;
         void create_descriptor_pool();
         void create_descriptor_set();
         void record_command_buffer(std::uint32_t image_index, VkDescriptorSet descriptor_set);
@@ -521,6 +527,7 @@ namespace gcanvas
         void register_font(Font* font) override;
         void update_image(Image* image) override;
         void prepare() override;
+        bool is_surface_suspended() const noexcept override { return headless; }
         std::size_t available_path_mesh_quads() const override;
         void submit_path_geometry(const detail::PathGeometry& geometry) override;
         void draw_tessellated_path_blur(const Path& path, const Paint& paint,

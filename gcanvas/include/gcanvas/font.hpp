@@ -57,6 +57,7 @@ namespace gcanvas
 
         void load_from_file(std::string file_path);
         void load_from_memory(const unsigned char* data, size_t size);
+        void release_atlas_pixels() noexcept;
         int fit_one_substring(std::u32string text, int width, int font_size) const;
         virtual std::unique_ptr<Image> create_atlas(int width, int height, int components,
                                                     const unsigned char* data) = 0;

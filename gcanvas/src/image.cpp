@@ -71,6 +71,13 @@ namespace gcanvas
         _data = _pixels.data();
     }
 
+    void Image::release_cpu_pixels() noexcept
+    {
+        _pixels.clear();
+        _pixels.shrink_to_fit();
+        _data = nullptr;
+    }
+
     void Image::update_data(const unsigned char* data, std::size_t size)
     {
         assign_pixels(data, size);
@@ -82,6 +89,12 @@ namespace gcanvas
 
     void Image::write_to_file(std::string file_path)
     {
+        if (_data == nullptr)
+        {
+            std::cerr << "Failed to write image to " << file_path << ": CPU pixels released"
+                      << std::endl;
+            return;
+        }
         if (stbi_write_png(file_path.c_str(), _width, _height, _components, _data, 0) == 0)
         {
             std::cerr << "Failed to write image to " << file_path << std::endl;

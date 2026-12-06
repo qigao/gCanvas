@@ -342,6 +342,20 @@ namespace gcanvas
         return glfwGetWindowMonitor(impl->_glfw_window) != nullptr;
     }
 
+    bool Window::is_minimized() const noexcept
+    {
+        const WindowImpl* impl = getImpl(this);
+        if (impl->_glfw_window == nullptr)
+            return false;
+        if (impl->_minimized ||
+            glfwGetWindowAttrib(impl->_glfw_window, GLFW_ICONIFIED) == GLFW_TRUE)
+            return true;
+        int fb_width = 0;
+        int fb_height = 0;
+        glfwGetFramebufferSize(impl->_glfw_window, &fb_width, &fb_height);
+        return fb_width == 0 || fb_height == 0;
+    }
+
     void Window::add_resize_listener(std::function<void(resize_event)> callback)
     {
         WindowImpl* impl = getImpl(this);
@@ -1000,6 +1014,7 @@ namespace gcanvas
         glfwSetWindowSizeCallback(impl->_glfw_window, on_window_resize);
         glfwSetFramebufferSizeCallback(impl->_glfw_window, on_framebuffer_resize);
         glfwSetWindowContentScaleCallback(impl->_glfw_window, on_content_scale);
+        glfwSetWindowIconifyCallback(impl->_glfw_window, on_window_iconify);
         glfwSetCursorPosCallback(impl->_glfw_window, mouse_position_callback);
         glfwSetMouseButtonCallback(impl->_glfw_window, mouse_button_callback);
         glfwSetKeyCallback(impl->_glfw_window, key_callback);
@@ -1297,8 +1312,11 @@ namespace gcanvas
         if (winImpl->get_context() != nullptr)
         {
             winImpl->sync_context_metrics();
-            winImpl->sync_framebuffer_extent(winImpl->_framebuffer_width,
-                                              winImpl->_framebuffer_height);
+            if (winImpl->_minimized)
+                winImpl->sync_framebuffer_extent(0, 0);
+            else
+                winImpl->sync_framebuffer_extent(winImpl->_framebuffer_width,
+                                                  winImpl->_framebuffer_height);
         }
 
 #ifdef DEBUG
@@ -1317,8 +1335,11 @@ namespace gcanvas
         if (winImpl->get_context() != nullptr)
         {
             winImpl->sync_context_metrics();
-            winImpl->sync_framebuffer_extent(winImpl->_framebuffer_width,
-                                              winImpl->_framebuffer_height);
+            if (winImpl->_minimized)
+                winImpl->sync_framebuffer_extent(0, 0);
+            else
+                winImpl->sync_framebuffer_extent(winImpl->_framebuffer_width,
+                                                  winImpl->_framebuffer_height);
         }
         if (logical_size_changed)
         {
@@ -1334,11 +1355,36 @@ namespace gcanvas
         if (winImpl->get_context() != nullptr)
         {
             winImpl->sync_context_metrics();
-            winImpl->sync_framebuffer_extent(winImpl->_framebuffer_width,
-                                              winImpl->_framebuffer_height);
+            if (winImpl->_minimized)
+                winImpl->sync_framebuffer_extent(0, 0);
+            else
+                winImpl->sync_framebuffer_extent(winImpl->_framebuffer_width,
+                                                  winImpl->_framebuffer_height);
         }
         winImpl->_listeners->publish(
             resize_event{winImpl->_logical_width, winImpl->_logical_height});
+    }
+
+    void on_window_iconify_impl(GLFWwindow* window, int iconified)
+    {
+        WindowImpl* winImpl = (WindowImpl*)glfwGetWindowUserPointer(window);
+        winImpl->_minimized = (iconified == GLFW_TRUE);
+        if (winImpl->_minimized)
+        {
+            release_pointer_capture_on_window_loss(winImpl);
+            if (winImpl->get_context() != nullptr)
+            {
+                winImpl->sync_framebuffer_extent(0, 0);
+            }
+            return;
+        }
+        winImpl->refresh_window_metrics();
+        if (winImpl->get_context() != nullptr)
+        {
+            winImpl->sync_context_metrics();
+            winImpl->sync_framebuffer_extent(winImpl->_framebuffer_width,
+                                              winImpl->_framebuffer_height);
+        }
     }
 
     void mouse_position_callback_impl(GLFWwindow* window, double x, double y)
@@ -1488,6 +1534,12 @@ namespace gcanvas
     {
         native_callback_boundary(
             window, [&] { on_content_scale_impl(window, x_scale, y_scale); });
+    }
+
+    void on_window_iconify(GLFWwindow* window, int iconified) noexcept
+    {
+        native_callback_boundary(
+            window, [&] { on_window_iconify_impl(window, iconified); });
     }
 
     void mouse_position_callback(GLFWwindow* window, double x, double y) noexcept

@@ -29,6 +29,7 @@ namespace gcanvas
 
         auto* iiv = static_cast<ImageImplVulkan*>(_texture_atlas.get());
         iiv->upload(commandPool, queue);
+        release_atlas_pixels();
 
         _uploaded = true;
     }
@@ -38,8 +39,10 @@ namespace gcanvas
     {
         const auto size = static_cast<std::size_t>(width) * static_cast<std::size_t>(height) *
                           static_cast<std::size_t>(components);
-        return std::make_unique<ImageImplVulkan>(width, height, components, data, size,
-                                                 ImageConfig{});
+        ImageConfig config{};
+        if (components == 1)
+            config.channel_mapping = ImageChannelMapping::CoverageR8;
+        return std::make_unique<ImageImplVulkan>(width, height, components, data, size, config);
     }
 
 } // namespace gcanvas

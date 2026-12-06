@@ -655,6 +655,7 @@ namespace gcanvas
                                                  const Transform& transform) = 0;
         virtual void draw_inset_shadow(const InsetShadow& shadow) = 0;
         virtual void prepare() = 0;
+        virtual bool is_surface_suspended() const noexcept { return false; }
 
         int _width = 0;
         int _height = 0;

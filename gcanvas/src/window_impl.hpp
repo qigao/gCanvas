@@ -32,6 +32,7 @@ namespace gcanvas
         float _content_scale_y = 1;
         float _dpi_scale = 1;
         bool _native_pixel_size = false;
+        bool _minimized = false;
         int _logical_width = 1;
         int _logical_height = 1;
         int _framebuffer_width = -1;

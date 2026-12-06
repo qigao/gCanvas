@@ -351,6 +351,8 @@ namespace gcanvas
         create_info.device = device;
         create_info.instance = instance;
         create_info.vulkanApiVersion = api_version_;
+        // Avoid VMA's default 256 MiB large-heap blocks for a lightweight 2D canvas.
+        create_info.preferredLargeHeapBlockSize = 16U * 1024U * 1024U;
         vku::err_check(vmaCreateAllocator(&create_info, &allocator));
     }
 

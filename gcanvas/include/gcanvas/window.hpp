@@ -163,6 +163,8 @@ namespace gcanvas
         void synchronize_text_input(const text_input_target& target);
 
         bool is_fullscreen();
+        /// Reports whether the window is currently minimized (iconified) or has an empty framebuffer.
+        bool is_minimized() const noexcept;
 
         /// Adds persistent callbacks retained until reset_listener() or Window destruction.
         /// Empty callbacks throw std::invalid_argument when registered.

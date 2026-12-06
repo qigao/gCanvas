@@ -17,30 +17,34 @@ namespace gcanvas::detail
             unsigned int y;
         };
 
-        explicit FontAtlasPacker(unsigned int side)
+        explicit FontAtlasPacker(unsigned int side) : FontAtlasPacker(side, side) {}
+
+        FontAtlasPacker(unsigned int width, unsigned int height)
         {
-            if (side <= 2 * padding || side > max_side)
+            if (width <= 2 * padding || width > max_side ||
+                height <= 2 * padding || height > max_side)
                 throw std::invalid_argument("Invalid font atlas dimensions");
-            limit_ = side - padding;
+            limit_x_ = width - padding;
+            limit_y_ = height - padding;
         }
 
         Origin place(unsigned int width, unsigned int height)
         {
             if (width == 0 || height == 0)
                 return {padding, padding};
-            if (width > limit_ - padding || height > limit_ - padding)
+            if (width > limit_x_ - padding || height > limit_y_ - padding)
                 throw std::length_error("Glyph exceeds font atlas dimensions");
 
             auto x = next_x_;
             auto y = row_y_;
             auto row_height = row_height_;
-            if (x > limit_ - width)
+            if (x > limit_x_ - width)
             {
                 x = padding;
                 y += row_height + padding;
                 row_height = 0;
             }
-            if (y > limit_ - height)
+            if (y > limit_y_ - height)
                 throw std::length_error("Font atlas capacity exceeded");
 
             next_x_ = x + width + padding;
@@ -49,9 +53,15 @@ namespace gcanvas::detail
             return {x, y};
         }
 
+        unsigned int used_height() const noexcept
+        {
+            return row_y_ + row_height_ + padding;
+        }
+
     private:
         static constexpr unsigned int padding = 4;
-        unsigned int limit_;
+        unsigned int limit_x_;
+        unsigned int limit_y_;
         unsigned int next_x_ = padding;
         unsigned int row_y_ = padding;
         unsigned int row_height_ = 0;

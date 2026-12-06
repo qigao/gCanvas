@@ -22,13 +22,10 @@ namespace gcanvas
         VkImage _image{};
         VmaAllocation _allocation = nullptr;
         VkImageView _imageView{};
-        VkImageLayout _imageLayout = VK_IMAGE_LAYOUT_PREINITIALIZED;
+        VkImageLayout _imageLayout = VK_IMAGE_LAYOUT_UNDEFINED;
         VkSampler _sampler{};
         int _sampler_index = -1;
         uint32_t _mipLevels = 1;
-
-        VmaAllocation _stagingAllocation = nullptr;
-        VkBuffer _stagingBuffer = {};
 
         VkFormat _format = {};
         bool _uploaded = false;
@@ -37,11 +34,9 @@ namespace gcanvas
 
         void upload(const VkCommandPool& commandPool, const VkQueue& queue);
         void upload_update(const VkCommandPool& commandPool, const VkQueue& queue);
-        void write_buffer(const VkCommandPool& commandPool, const VkQueue& queue, VkBuffer buffer);
-        void change_layout(const VkCommandPool& commandPool, const VkQueue& queue,
-                           const VkImageLayout& layout);
-        void generate_mipmaps(const VkCommandPool& commandPool, const VkQueue& queue,
-                              const VkFormat& format);
+        void record_layout_transition(VkCommandBuffer commandBuffer, VkImageLayout newLayout);
+        void record_copy_buffer(VkCommandBuffer commandBuffer, VkBuffer buffer);
+        void record_generate_mipmaps(VkCommandBuffer commandBuffer, const VkFormat& format);
 
         VkSampler get_sampler();
         VkImageView get_image_view();

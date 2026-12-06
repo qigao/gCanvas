@@ -1034,7 +1034,8 @@ void ContextImplVulkan::update_material_storage(frame_resources& frame)
     };
     frame.image_renderer_set = allocate(image_renderer_layout_);
     write_buffer(frame.image_renderer_set, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
-                  frame.storage_buffer, uniform_rect_buffer_size);
+                  frame.storage_buffer,
+                  static_cast<VkDeviceSize>(frame.storage_capacity) * sizeof(uniform_rect));
     for (auto& entry : frame.material_sets)
     {
         entry.second = allocate(image_material_layout_);

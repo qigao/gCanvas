@@ -125,7 +125,7 @@ namespace
         }
         canvas.remove_rect_mask();
 
-        const gcanvas::Path mark = gcanvas::Path::from_svg(
+        static const gcanvas::Path mark = gcanvas::Path::from_svg(
             "M50 4 L61 36 L95 36 L68 56 L78 89 L50 69 L22 89 L32 56 L5 36 L39 36 Z");
         const gcanvas::Transform mark_transform =
             gcanvas::Transform::translation(margin + left_width * 0.5f,
@@ -183,7 +183,14 @@ int main(int argc, char** argv)
         int frames = 0;
         while (window->is_running() && (!options.smoke || frames < 2))
         {
+            if (window->is_minimized())
+            {
+                window->wait_events();
+                continue;
+            }
             window->poll_events();
+            if (!window->is_running() || window->is_minimized())
+                continue;
             draw_scene(canvas, checker,
                        static_cast<float>(gcanvas::Window::now() - started));
             canvas.draw_frame();

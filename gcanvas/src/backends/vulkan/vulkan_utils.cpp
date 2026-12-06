@@ -321,7 +321,17 @@ namespace gcanvas::vku
                    presentModes + presentModeCount;
         };
 
-        if (!vsync && supports(VK_PRESENT_MODE_IMMEDIATE_KHR))
+        if (vsync)
+        {
+            if (supports(VK_PRESENT_MODE_FIFO_KHR))
+                return VK_PRESENT_MODE_FIFO_KHR;
+            if (supports(VK_PRESENT_MODE_MAILBOX_KHR))
+                return VK_PRESENT_MODE_MAILBOX_KHR;
+            if (supports(VK_PRESENT_MODE_IMMEDIATE_KHR))
+                return VK_PRESENT_MODE_IMMEDIATE_KHR;
+            throw std::runtime_error("Vulkan surface exposes no supported presentation mode");
+        }
+        if (supports(VK_PRESENT_MODE_IMMEDIATE_KHR))
             return VK_PRESENT_MODE_IMMEDIATE_KHR;
         if (supports(VK_PRESENT_MODE_MAILBOX_KHR))
             return VK_PRESENT_MODE_MAILBOX_KHR;

@@ -31,6 +31,7 @@ namespace GCANVAS_GL_PROFILE_NAMESPACE
 
         auto* iiv = static_cast<ImageImplGl*>(_texture_atlas.get());
         iiv->upload();
+        release_atlas_pixels();
 
         _uploaded = true;
     }
@@ -40,8 +41,10 @@ namespace GCANVAS_GL_PROFILE_NAMESPACE
     {
         const auto size = static_cast<std::size_t>(width) * static_cast<std::size_t>(height) *
                           static_cast<std::size_t>(components);
-        return std::make_unique<ImageImplGl>(width, height, components, data, size,
-                                                 ImageConfig{});
+        ImageConfig config{};
+        if (components == 1)
+            config.channel_mapping = ImageChannelMapping::CoverageR8;
+        return std::make_unique<ImageImplGl>(width, height, components, data, size, config);
     }
 
 } // namespace GCANVAS_GL_PROFILE_NAMESPACE

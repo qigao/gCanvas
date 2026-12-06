@@ -24,6 +24,14 @@ namespace gcanvas
                    lhs.b() == rhs.b() && lhs.a() == rhs.a();
         }
 
+        bool nearly_equal_bounds(const vec2& lhs, const vec2& rhs) noexcept
+        {
+            const auto close = [](float a, float b) noexcept {
+                return std::fabs(a - b) <= 1.0e-4f * (1.0f + (std::max)(std::fabs(a), std::fabs(b)));
+            };
+            return close(lhs.get_x(), rhs.get_x()) && close(lhs.get_y(), rhs.get_y());
+        }
+
         bool same_transform(const Transform& lhs, const Transform& rhs) noexcept
         {
             return lhs.a == rhs.a && lhs.b == rhs.b && lhs.c == rhs.c &&
@@ -477,7 +485,7 @@ namespace gcanvas
         if (quad.resolution.get_x() == 0.0f || quad.resolution.get_y() == 0.0f)
             return {};
 
-        constexpr double guard = 2.0;
+        static constexpr double guard = 2.0;
         const auto lower = [](double value, int extent) {
             return static_cast<int>(
                 std::clamp(std::floor(value) - guard, 0.0, static_cast<double>(extent)));
@@ -703,6 +711,9 @@ namespace gcanvas
     void Context::draw_tessellated_path(const Path& path, const Paint& paint,
                                        float line_width, const Transform& transform)
     {
+        validate_transform(transform);
+        if (is_surface_suspended())
+            return;
         const auto geometry = prepare_path_geometry(path, paint, line_width, transform,
                                                      available_path_mesh_quads());
         if (!geometry.mask_quads.empty())
@@ -798,7 +809,7 @@ namespace gcanvas
         validate_path_paint(paint);
         const float source_alpha = maximum_paint_alpha(paint);
         const ShadowKernel kernel = make_blur_kernel(blur_radius, source_alpha);
-        if (kernel.count == 0)
+        if (kernel.count == 0 || is_surface_suspended())
             return;
         draw_tessellated_path_blur(path, paint, line_width, kernel, source_alpha,
                                    transform);
@@ -877,6 +888,8 @@ namespace gcanvas
         const color base = _fill_color;
         const ShadowKernel kernel =
             make_shadow_kernel(blur_radius, (std::max)(spread_radius, 0.0f), base.af());
+        if (is_surface_suspended())
+            return;
         if (line_width == 0.0f && spread_radius < 0.0f)
         {
             draw_tessellated_path_eroded_shadow(path, -spread_radius, kernel, transform);
@@ -983,6 +996,8 @@ namespace gcanvas
             return;
         const ShadowKernel kernel =
             make_shadow_kernel(blur_radius, spread_radius, _fill_color.af());
+        if (is_surface_suspended())
+            return;
         const float dilation_radius = (std::max)(-spread_radius, 0.0f);
         draw_tessellated_path_inset_shadow(path, line_width, offset_x, offset_y, kernel,
                                             dilation_radius, transform);
@@ -1103,8 +1118,8 @@ namespace gcanvas
 
         for (CachedPathPaint& entry : _cached_path_paints)
         {
-            if (!entry.occupied || entry.minimum != minimum || entry.maximum != maximum ||
-                !same_gradient(entry.paint, paint))
+            if (!entry.occupied || !nearly_equal_bounds(entry.minimum, minimum) ||
+                !nearly_equal_bounds(entry.maximum, maximum) || !same_gradient(entry.paint, paint))
                 continue;
             if (entry.frame_generation != _path_paint_frame_generation)
             {

@@ -63,6 +63,7 @@ namespace gcanvas
 
         Image() = default;
         void assign_pixels(const unsigned char* data, std::size_t size);
+        void release_cpu_pixels() noexcept;
         std::size_t required_pixel_bytes() const;
 
     private:
