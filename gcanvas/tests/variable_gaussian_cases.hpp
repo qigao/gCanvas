@@ -289,13 +289,17 @@ void verify_local_effect_frames(Create create, Reset reset, Submit submit, bool 
         bool convex;
         std::size_t retained_pixels;
     };
-    // Mixed ABI: conservative halo 10. First two allocate 14x12, then
-    // relocate the same pool. Last clips at both actual surface edges
-    // and allocates 14x10. These expectations are independent of planner.
+    // Mixed ABI: conservative halo 10. Root-lattice padding changes
+    // allocations to 15x12, 14x14, 14x10, 15x12 and 15x12 respectively.
+    // Keep the three original cases plus an even translation of the first,
+    // followed by the original, to exercise same-size pool relocation.
+    // All original capture/output and independent cost checks remain.
     const Case cases[] = {
-        {{5,8,14,16}, {14,10,19,14}, false, 336U},
-        {{8,11,17,19}, {17,13,22,17}, true, 336U},
-        {{0,0,9,8}, {9,2,14,6}, false, 280U}
+        {{5,8,14,16}, {14,10,19,14}, false, 360U},
+        {{8,11,17,19}, {17,13,22,17}, true, 392U},
+        {{0,0,9,8}, {9,2,14,6}, false, 280U},
+        {{7,10,16,18}, {16,12,21,16}, true, 360U},
+        {{5,8,14,16}, {14,10,19,14}, false, 360U}
     };
     const auto render = [&](Context& canvas, const Case& entry, bool local) {
         const auto s = entry.source, out = entry.output;
@@ -354,7 +358,7 @@ void verify_local_effect_frames(Create create, Reset reset, Submit submit, bool 
     ResourceLimits limits;
     limits.max_layer_depth = 1U;
     auto* canvas = &create(limits);
-    std::array<std::vector<std::uint8_t>, 3> baseline{};
+    std::array<std::vector<std::uint8_t>, sizeof(cases)/sizeof(cases[0])> baseline{};
     for (std::size_t i = 0; i < baseline.size(); ++i)
     {
         baseline[i] = render(*canvas, cases[i], false);
@@ -366,14 +370,15 @@ void verify_local_effect_frames(Create create, Reset reset, Submit submit, bool 
     }
     reset();
 
-    // The first two cases require 168 tile pixels, two actual attachments,
+    // Largest case requires 196 tile pixels and two actual attachments.
     // 39 IR work units plus four full replacement clears (43 total).
-    limits.max_layer_pixels = 336U;
-    limits.max_layer_work_pixels = 43U * 168U;
+    // Check exact limits and one-below using the largest case.
+    limits.max_layer_pixels = 392U;
+    limits.max_layer_work_pixels = 43U * 196U;
     canvas = &create(limits);
     if (!canvas->layer_limits().local_effect_layers)
         throw std::runtime_error("Local effect capability missing");
-    if (!canvas->select_local_effect_layer(.75f, stages, 2U, cases[0].source, cases[0].output) ||
+    if (!canvas->select_local_effect_layer(.75f, stages, 2U, cases[1].source, cases[1].output) ||
         canvas->layer_limits().retained_local_pixels != 0U)
         throw std::runtime_error("Read-only local selection did not admit exact budget");
     if (canvas->select_local_effect_layer(1.0f, stages, 2U, {0,0,32,32}, {0,0,32,32}))
@@ -408,11 +413,11 @@ void verify_local_effect_frames(Create create, Reset reset, Submit submit, bool 
         else --short_limits.max_layer_work_pixels;
         canvas = &create(short_limits);
         bool preflight_denied = false;
-        try { static_cast<void>(canvas->select_local_effect_layer(1.0f, stages, 2U, cases[0].source, cases[0].output)); }
+        try { static_cast<void>(canvas->select_local_effect_layer(1.0f, stages, 2U, cases[1].source, cases[1].output)); }
         catch (const std::length_error&) { preflight_denied = true; }
         if (!preflight_denied) throw std::runtime_error("Read-only local preflight ignored budget");
         bool denied = false;
-        try { canvas->begin_local_effect_layer(1.0f, stages, 2U, cases[0].source, cases[0].output); }
+        try { canvas->begin_local_effect_layer(1.0f, stages, 2U, cases[1].source, cases[1].output); }
         catch (const std::length_error&) { denied = true; }
         if (!denied) throw std::runtime_error("Local target/work budget not enforced");
         canvas->set_clear_color(color(0,0,0,0));

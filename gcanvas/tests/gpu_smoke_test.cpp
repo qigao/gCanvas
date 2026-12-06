@@ -1042,14 +1042,19 @@ namespace
         for (std::size_t i = 0; i < local.size(); ++i)
             if (std::abs(static_cast<int>(local[i])-static_cast<int>(pixels[i])) > 2)
                 throw std::runtime_error("Managed Vulkan local/full frame mismatch");
-        // Previous slot: source (12,13), mixed conservative halo 10,
-        // 21x21 Layer+Scratch. Current slot: source (10,10), halo 16,
-        // clipped at the true top/left surface, 27x27 Layer+Scratch.
-        const auto clamp_extent = [](int a, int b) { return (std::min)(a,b); };
-        const auto expected_pool = 2U * (static_cast<std::size_t>(clamp_extent(width-2,21)) *
-            static_cast<std::size_t>(clamp_extent(height-3,21)) +
-            static_cast<std::size_t>(clamp_extent(width,27)) *
-            static_cast<std::size_t>(clamp_extent(height,27)));
+        // Previous slot: source (12,13), halo 10, unpadded bounds
+        // [2,3,23,24). Current slot: source (10,10), halo 16, bounds
+        // [0,0,27,27). Account for actual root-lattice padding after
+        // clipping. Both pools retain a layer and a scratch attachment.
+        const int first_right = (std::min)(width,23);
+        const int first_bottom = (std::min)(height,24);
+        const int last_right = (std::min)(width,27);
+        const int last_bottom = (std::min)(height,27);
+        const auto expected_pool = 2U * (
+            static_cast<std::size_t>(first_right-2) *
+                static_cast<std::size_t>(first_bottom+(height-first_bottom)%2-2) +
+            static_cast<std::size_t>(last_right) *
+                static_cast<std::size_t>(last_bottom+(height-last_bottom)%2));
         if (canvas.layer_limits().retained_local_pixels != expected_pool)
             throw std::runtime_error("Managed Vulkan local slot pool extent mismatch");
         canvas.set_metrics(saved);
