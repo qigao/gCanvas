@@ -8,8 +8,7 @@
     "${envPath:GCANVAS_SDK_ROOT}/share/slate/gcanvas_svg/pkg.json",
     "${envPath:GCANVAS_SDK_ROOT}/share/slate/gcanvas_font_discovery/pkg.json",
     "${envPath:GCANVAS_SDK_ROOT}/share/slate/gcanvas_freetype/pkg.json",
-    "${envPath:GCANVAS_SDK_ROOT}/share/slate/graph_layered/pkg.json",
-    "${envPath:GCANVAS_SDK_ROOT}/share/slate/graph_orthogonal/pkg.json"
+    "${envPath:GCANVAS_SDK_ROOT}/share/slate/graphlayout/pkg.json"
   ],
   "moduleFiles": ["module.json"],
   "defaultPreset": "sdk",

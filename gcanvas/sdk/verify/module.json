@@ -30,7 +30,7 @@
     "sdk_graphlayout": {
       "kind": "executable",
       "sources": { "files": ["../../../layout/tests/orthogonal_test.cpp"] },
-      "private": { "deps": ["graph_orthogonal", "graph_layered"] },
+      "private": { "deps": ["graphlayout"] },
       "test": { "name": "sdk_graphlayout" }
     }
   }

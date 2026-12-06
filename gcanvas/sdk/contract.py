@@ -16,7 +16,7 @@ CANVAS_TARGETS = (
     "gcanvas", "gcanvas_core", "gcanvas_opengl", "gcanvas_vulkan",
     "gcanvas_svg", "gcanvas_window", "gcanvas_font_discovery",
 )
-HEADER_ONLY_TARGETS = {"gcanvas", "graph_core"}
+HEADER_ONLY_TARGETS = {"gcanvas"}
 
 
 def sdk_targets(profile):
