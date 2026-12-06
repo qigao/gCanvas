@@ -1,6 +1,7 @@
 #include "gcanvas/context.hpp"
 #include "gcanvas/path.hpp"
 #include "gcanvas/window.hpp"
+#include "../src/font_atlas_packer.hpp"
 #include "../src/layer_region_plan.hpp"
 #include "../src/text_glyph_layout.hpp"
 #include <vector>
@@ -346,10 +347,38 @@ bool verify_layer_regions()
     return true;
 }
 
+void verify_font_atlas_packing()
+{
+    gcanvas::detail::FontAtlasPacker packer(32);
+    const auto require_rejection = [&](unsigned int width, unsigned int height) {
+        try
+        {
+            (void)packer.place(width, height);
+        }
+        catch (const std::length_error&)
+        {
+            return;
+        }
+        throw std::runtime_error("out-of-bounds glyph was admitted to the atlas");
+    };
+
+    require_rejection(25, 1);
+    require_rejection(1, 25);
+    const auto tall = packer.place(9, 11);
+    require_rejection(24, 20);
+    (void)packer.place(0, 0);
+    const auto short_glyph = packer.place(11, 3);
+    const auto wrapped = packer.place(24, 9);
+    if (tall.x != 4 || tall.y != 4 || short_glyph.x != 17 || short_glyph.y != 4 ||
+        wrapped.x != 4 || wrapped.y != 19)
+        throw std::runtime_error("atlas packing lost row height or placement after rejection");
+    require_rejection(1, 1);
+}
 } // namespace
 
 int main()
 {
+    verify_font_atlas_packing();
     if (!verify_layer_effect_plan())
         return 8;
     if (!verify_layer_regions())
