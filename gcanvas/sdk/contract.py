@@ -15,6 +15,7 @@ PROFILES = {
 CANVAS_TARGETS = (
     "gcanvas", "gcanvas_core", "gcanvas_opengl", "gcanvas_vulkan",
     "gcanvas_svg", "gcanvas_window", "gcanvas_font_discovery",
+    "gcanvas_shader_runtime", "gcanvas_shader_model",
 )
 HEADER_ONLY_TARGETS = {"gcanvas"}
 

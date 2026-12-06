@@ -44,11 +44,11 @@
       "provider": { "root": "$vcpkg", "port": "plutosvg", "static": true }
     },
     "gcanvas_shader_json": {
-      "when": { "config": ["shader", "shader-vulkan", "shader-gles", "shader-compiler"] },
+      "when": { "config": ["sdk", "shader", "shader-vulkan", "shader-gles", "shader-compiler"] },
       "provider": { "root": "$vcpkg", "port": "nlohmann-json" }
     },
     "gcanvas_shader_sha": {
-      "when": { "config": ["shader", "shader-vulkan", "shader-gles", "shader-compiler"] },
+      "when": { "config": ["sdk", "shader", "shader-vulkan", "shader-gles", "shader-compiler"] },
       "provider": { "root": "$vcpkg", "port": "picosha2" }
     },
     "gcanvas_vulkan_headers": {

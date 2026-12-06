@@ -5,6 +5,7 @@
     "${envPath:GCANVAS_SDK_ROOT}/share/slate/gcanvas_opengl/pkg.json",
     "${envPath:GCANVAS_SDK_ROOT}/share/slate/gcanvas_vulkan/pkg.json",
     "${envPath:GCANVAS_SDK_ROOT}/share/slate/gcanvas_window/pkg.json",
+    "${envPath:GCANVAS_SDK_ROOT}/share/slate/gcanvas_shader_runtime/pkg.json",
     "${envPath:GCANVAS_SDK_ROOT}/share/slate/gcanvas_svg/pkg.json",
     "${envPath:GCANVAS_SDK_ROOT}/share/slate/gcanvas_font_discovery/pkg.json",
     "${envPath:GCANVAS_SDK_ROOT}/share/slate/gcanvas_freetype/pkg.json",
