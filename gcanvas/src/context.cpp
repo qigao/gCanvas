@@ -421,6 +421,147 @@ namespace gcanvas
         return quad;
     }
 
+    Context::ImageQuad Context::make_rect_quad(float x, float y, float width, float height) const
+    {
+        const float sx = _metrics.scale_x * _metrics.dpi_scale;
+        const float sy = _metrics.scale_y * _metrics.dpi_scale;
+        x = (x + _metrics.offset_x) * sx;
+        y = (y + _metrics.offset_y) * sy;
+        return make_device_quad(x, y, width * sx, height * sy);
+    }
+
+    Context::ImageQuad Context::make_ellipse_quad(float cx, float cy, float rx, float ry) const
+    {
+        const float sx = _metrics.scale_x * _metrics.dpi_scale;
+        const float sy = _metrics.scale_y * _metrics.dpi_scale;
+        const float x = (cx + _metrics.offset_x) * sx;
+        const float y = (cy + _metrics.offset_y) * sy;
+        const float width = rx * 2.0f * sx;
+        const float height = ry * 2.0f * sy;
+        return make_device_quad(x - width * 0.5f, y - height * 0.5f, width, height);
+    }
+
+    Context::ImageQuad Context::make_device_quad(float x, float y, float width, float height) const
+    {
+        // Use the same normalization as the analytic draw paths.
+        const float xf = x / _width;
+        const float yf = y / _height;
+        const float wf = width / _width;
+        const float hf = height / _height;
+        return {vec2(xf, yf) * 2.0f - vec2(1),
+                vec2(xf + wf, yf) * 2.0f - vec2(1),
+                vec2(xf, yf + hf) * 2.0f - vec2(1),
+                vec2(xf + wf, yf + hf) * 2.0f - vec2(1),
+                vec2(width, height)};
+    }
+
+    LayerPixelRect Context::quad_pixel_bounds(const ImageQuad& quad) const
+    {
+        if (_width <= 0 || _height <= 0 || _width > 32768 || _height > 32768)
+            throw std::logic_error("gCanvas quad bounds require an admitted physical extent");
+        double min_x = std::numeric_limits<double>::infinity();
+        double min_y = min_x;
+        double max_x = -min_x;
+        double max_y = -min_x;
+        for (const auto& vertex : {quad.top_left, quad.top_right, quad.bottom_left, quad.bottom_right})
+        {
+            const double px = (static_cast<double>(vertex.get_x()) + 1.0) * _width * 0.5;
+            const double py = (static_cast<double>(vertex.get_y()) + 1.0) * _height * 0.5;
+            if (!std::isfinite(px) || !std::isfinite(py))
+                throw std::invalid_argument("gCanvas quad projection overflow");
+            min_x = (std::min)(min_x, px);
+            min_y = (std::min)(min_y, py);
+            max_x = (std::max)(max_x, px);
+            max_y = (std::max)(max_y, py);
+        }
+        if (quad.resolution.get_x() == 0.0f || quad.resolution.get_y() == 0.0f)
+            return {};
+
+        constexpr double guard = 2.0;
+        const auto lower = [](double value, int extent) {
+            return static_cast<int>(
+                std::clamp(std::floor(value) - guard, 0.0, static_cast<double>(extent)));
+        };
+        const auto upper = [](double value, int extent) {
+            return static_cast<int>(
+                std::clamp(std::ceil(value) + guard, 0.0, static_cast<double>(extent)));
+        };
+        return {lower(min_x, _width), lower(min_y, _height),
+                upper(max_x, _width), upper(max_y, _height)};
+    }
+
+    LayerPixelRect Context::image_quad_bounds(float x, float y, float width, float height,
+                                               const Transform& transform) const
+    {
+        return quad_pixel_bounds(make_image_quad(x, y, width, height, transform));
+    }
+
+    LayerPixelRect Context::rect_quad_bounds(float x, float y, float width, float height) const
+    {
+        return quad_pixel_bounds(make_rect_quad(x, y, width, height));
+    }
+
+    LayerPixelRect Context::ellipse_quad_bounds(float cx, float cy, float rx, float ry) const
+    {
+        return quad_pixel_bounds(make_ellipse_quad(cx, cy, rx, ry));
+    }
+
+    LayerPixelRect Context::sampled_quad_bounds(
+        const Transform& transform, float blur_radius, float content_alpha,
+        const std::optional<SampledQuadShadow>& shadow,
+        const std::function<LayerPixelRect(const Transform&)>& bounds) const
+    {
+        if (!bounds || !std::isfinite(content_alpha) || content_alpha < 0 || content_alpha > 1)
+            throw std::invalid_argument("gCanvas sampled bounds require a callback and unit alpha");
+        if (shadow && (!std::isfinite(shadow->alpha) || shadow->alpha < 0 || shadow->alpha > 1))
+            throw std::invalid_argument("gCanvas sampled shadow requires unit alpha");
+        validate_transform(transform);
+        validate_shadow_filter(blur_radius, 0.0f);
+
+        LayerPixelRect result{};
+        const auto include = [&](const Transform& sample_transform) {
+            const auto next = bounds(sample_transform);
+            if (!next.valid() || next.x0 < 0 || next.y0 < 0 ||
+                next.x1 > _width || next.y1 > _height)
+                throw std::invalid_argument("gCanvas sampled bounds must be clipped to the root");
+            if (next.empty())
+                return;
+            if (result.empty())
+                result = next;
+            else
+            {
+                result.x0 = (std::min)(result.x0, next.x0);
+                result.y0 = (std::min)(result.y0, next.y0);
+                result.x1 = (std::max)(result.x1, next.x1);
+                result.y1 = (std::max)(result.y1, next.y1);
+            }
+        };
+        const auto include_samples = [&](const Transform& base, const ShadowKernel& kernel) {
+            for (std::size_t i = 0; i < kernel.count; ++i)
+            {
+                const auto& sample = kernel.samples[i];
+                include(offset_transform(base, sample.x, sample.y));
+            }
+        };
+        // Inset sampling is confined to the unshifted mask quad.
+        include(transform);
+        if (blur_radius > 0.0f)
+            include_samples(transform, make_blur_kernel(blur_radius, content_alpha));
+        if (shadow)
+        {
+            validate_inset_shadow(shadow->offset_x, shadow->offset_y,
+                                  shadow->blur_radius, shadow->spread_radius);
+            const auto kernel = make_shadow_kernel(shadow->blur_radius, shadow->spread_radius,
+                                                   shadow->alpha);
+            if (!shadow->inset)
+            {
+                const auto shifted = offset_transform(transform, shadow->offset_x, shadow->offset_y);
+                include_samples(shifted, kernel);
+            }
+        }
+        return result;
+    }
+
     Context::ShadowQuad Context::make_shadow_quad(float x, float y, float width, float height,
                                                    float blur_radius) const
     {
@@ -1102,39 +1243,12 @@ namespace gcanvas
             throw std::logic_error("gCanvas text quad bounds require an admitted physical extent");
 
         LayerPixelRect result{};
-        constexpr double guard = 2.0;
-        const auto lower = [](double value, int extent) {
-            return static_cast<int>(std::clamp(std::floor(value) - guard, 0.0,
-                                               static_cast<double>(extent)));
-        };
-        const auto upper = [](double value, int extent) {
-            return static_cast<int>(std::clamp(std::ceil(value) + guard, 0.0,
-                                               static_cast<double>(extent)));
-        };
         const auto codepoints = detail::decode_utf8(text);
         detail::visit_glyph_placements(font.get_characters(), font.get_line_height(),
             font_size, x, y, codepoints,
             [&](const character&, float gx, float gy, float width, float height)
         {
-            const auto quad = make_image_quad(gx, gy, width, height, transform);
-            double min_x = std::numeric_limits<double>::infinity();
-            double min_y = min_x;
-            double max_x = -min_x;
-            double max_y = -min_x;
-            for (const auto& vertex : {quad.top_left, quad.top_right,
-                                       quad.bottom_left, quad.bottom_right})
-            {
-                const double px = (static_cast<double>(vertex.get_x()) + 1.0) * _width * 0.5;
-                const double py = (static_cast<double>(vertex.get_y()) + 1.0) * _height * 0.5;
-                if (!std::isfinite(px) || !std::isfinite(py))
-                    throw std::invalid_argument("gCanvas text quad projection overflow");
-                min_x = (std::min)(min_x, px);
-                min_y = (std::min)(min_y, py);
-                max_x = (std::max)(max_x, px);
-                max_y = (std::max)(max_y, py);
-            }
-            const LayerPixelRect glyph{lower(min_x,_width), lower(min_y,_height),
-                                       upper(max_x,_width), upper(max_y,_height)};
+            const auto glyph = image_quad_bounds(gx, gy, width, height, transform);
             if (glyph.empty()) return;
             if (result.empty()) result = glyph;
             else

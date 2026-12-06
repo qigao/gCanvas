@@ -49,6 +49,7 @@ public:
 
         verify_snapshots();
         verify_crop_transform_and_tint();
+        verify_native_quad_bounds();
         verify_clip_and_order();
         verify_distinct_images();
 
@@ -243,12 +244,14 @@ private:
         canvas_.set_clear_color(as_color(clear));
     }
 
-    void finish(std::initializer_list<Sample> samples, const char* label)
+    void finish(std::initializer_list<Sample> samples, const char* label,
+                std::initializer_list<LayerPixelRect> coverage = {})
     {
-        finish(std::vector<Sample>(samples), label);
+        finish(std::vector<Sample>(samples), label, coverage);
     }
 
-    void finish(const std::vector<Sample>& samples, const char* label)
+    void finish(const std::vector<Sample>& samples, const char* label,
+                std::initializer_list<LayerPixelRect> coverage = {})
     {
         canvas_.remove_rect_mask();
         canvas_.draw_frame();
@@ -258,6 +261,25 @@ private:
         const int height = canvas_.get_height();
         require(pixels.size() == static_cast<std::size_t>(width) * height * 4U,
                 std::string(label) + " readback size");
+        if (coverage.size()!=0)
+        {
+            std::size_t visible=0;
+            for (int y=0;y<height;++y)
+                for (int x=0;x<width;++x)
+                {
+                    const int row=canvas_.backend()==Backend::Vulkan ? y : height-1-y;
+                    const auto offset=(static_cast<std::size_t>(row)*width+x)*4U;
+                    bool changed=false;
+                    for (std::size_t c=0;c<4U;++c)
+                        changed |= std::abs(static_cast<int>(pixels[offset+c])-background_[c])>8;
+                    if (!changed) continue;
+                    ++visible;
+                    require(std::any_of(coverage.begin(),coverage.end(),[&](const LayerPixelRect& r) {
+                        return x>=r.x0 && x<r.x1 && y>=r.y0 && y<r.y1;
+                    }),std::string(label)+" escaped native quad bounds");
+                }
+            require(visible>0,std::string(label)+" has no visible coverage");
+        }
         const auto& metrics = canvas_.metrics();
         for (const Sample& sample : samples)
         {
@@ -326,6 +348,101 @@ private:
                 {25, 10, background_},
                 {8, 24, transformed(source_pixel(3), tint_parameters, background_)}},
                "cropped affine image and default tint material");
+    }
+
+    void verify_native_quad_bounds()
+    {
+        const Transform transform=Transform::translation(24,4) *
+                                  Transform::rotation(1.5707963267948966f);
+        const auto image=canvas_.image_quad_bounds(0,0,12,8,transform);
+        const auto rect=canvas_.rect_quad_bounds(2,18,12,10);
+        require(image.valid() && !image.empty() && rect.valid() && !rect.empty(),
+                "native quad proof is empty");
+        begin(background_);
+        Params tint{};
+        tint.matrix[0]=.5f;
+        tint.matrix[5]=.75f;
+        tint.matrix[10]=1.0f;
+        tint.matrix[15]=.8f;
+        set(tint);
+        canvas_.draw_image(0,0,12,8,*image_,*material_,transform);
+        const Pixel green{20,190,50,255}, yellow{230,200,20,255};
+        canvas_.set_fill_color(as_color(green));
+        canvas_.fill_rounded_rect(2,18,12,10,2);
+        canvas_.set_stroke_color(as_color(yellow));
+        canvas_.set_line_width(3);
+        canvas_.stroke_rounded_rect(2,18,12,10,2);
+        Path path;
+        path.rect(18,18,12,10);
+        const Pixel red{230,20,30,255}, blue{20,30,230,255};
+        const auto gradient=Paint::linear_gradient(18,18,30,18,
+            {{0,as_color(red)},{.33f,as_color(red)},
+             {.67f,as_color(blue)},{1,as_color(blue)}});
+        auto budget=canvas_.prepared_path_quad_budget();
+        const auto filled=canvas_.prepare_path(path,gradient,0,{},budget);
+        const auto outlined=canvas_.prepare_path(path,Paint::solid(as_color(yellow)),3,{},budget);
+        require(!filled.bounds().empty() && !outlined.bounds().empty(),
+                "prepared gradient/stroke coverage");
+        canvas_.submit_prepared_path(filled);
+        canvas_.submit_prepared_path(outlined);
+        finish({{18,13,transformed(source_pixel(3),tint,background_)},
+                {8,23,green},{4,23,yellow},{20,23,red},{27,23,blue},
+                {18,23,yellow},{2,2,background_}},
+               "native tinted affine image, gradient and analytic/path stroke coverage",
+               {image,rect,filled.bounds(),outlined.bounds()});
+
+        begin(background_);
+        // Leave a genuine interior and a stroke plateau outside the
+        // derivative-based inner/outer antialias bands, even at 1x DPI.
+        const auto circle=canvas_.ellipse_quad_bounds(8,8,7,7);
+        const auto ellipse=canvas_.ellipse_quad_bounds(23,8,7,6);
+        canvas_.set_fill_color(as_color(green));
+        canvas_.set_stroke_color(as_color(yellow));
+        canvas_.set_line_width(3);
+        canvas_.fill_circle(8,8,7);
+        canvas_.stroke_circle(8,8,7);
+        canvas_.fill_ellipse(23,8,7,6);
+        canvas_.stroke_ellipse(23,8,7,6);
+        Path line;
+        line.move_to(6,24).line_to(13,24);
+        Path round;
+        round.ellipse(0,0,5,3);
+        auto remaining=canvas_.prepared_path_quad_budget();
+        const auto segment=canvas_.prepare_path(line,Paint::solid(as_color(blue)),4,{},remaining);
+        const auto affine=canvas_.prepare_path(round,Paint::solid(as_color(red)),0,
+            Transform::translation(23,24)*Transform::rotation(.4f),remaining);
+        require(!segment.bounds().empty() && !affine.bounds().empty(),
+                "prepared round shape and capped segment coverage");
+        canvas_.submit_prepared_path(segment);
+        canvas_.submit_prepared_path(affine);
+        finish({{8,8,green},{13,8,yellow},{23,8,green},{28,8,yellow},
+                {9,24,blue},{5,24,blue},{23,24,red},{1,1,background_}},
+               "native circle, ellipse, affine round mesh and capped segment coverage",
+               {circle,ellipse,segment.bounds(),affine.bounds()});
+
+        // The base quad is entirely outside the root, but its outer
+        // shadow enters the framebuffer. Also exercise an independent
+        // sampled blur and an inset mask in a different region.
+        begin(background_);
+        const auto offscreen=Transform::translation(-12,0);
+        const Context::SampledQuadShadow outer{15,0,0,0,1,false};
+        const auto shadow_bounds=canvas_.sampled_quad_bounds(offscreen,0,1,outer,
+            [&](const Transform& t){return canvas_.image_quad_bounds(0,3,8,8,t);});
+        require(!shadow_bounds.empty() && shadow_bounds.x1>8,
+                "offscreen image shadow enters root");
+        canvas_.set_fill_color(as_color(red));
+        canvas_.draw_image_shadow(0,3,8,8,*image_,0,0,Transform::translation(3,0));
+        const auto blurred=Transform::translation(18,19);
+        const Context::SampledQuadShadow inset{2,1,1,0,.8f,true};
+        const auto blur_bounds=canvas_.sampled_quad_bounds(blurred,2,1,inset,
+            [&](const Transform& t){return canvas_.image_quad_bounds(0,0,10,8,t);});
+        canvas_.set_fill_color(color(255,255,255,255));
+        canvas_.draw_image_blur(0,0,10,8,*image_,2,blurred);
+        canvas_.set_fill_color(color(0,0,0,204));
+        canvas_.draw_image_inset_shadow(0,0,10,8,*image_,2,1,1,0,blurred);
+        finish({{9,9,red},{1,1,background_}},
+               "native sampled image shadow, blur and inset coverage",
+               {shadow_bounds,blur_bounds});
     }
 
     void verify_clip_and_order()
