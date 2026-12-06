@@ -23,8 +23,11 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
+}
 
-    sourceSets["main"].jniLibs.srcDir(layout.buildDirectory.dir("jniLibs"))
+abstract class StageNativeLibraries : Sync() {
+    @get:OutputDirectory
+    abstract val jniLibsDirectory: DirectoryProperty
 }
 
 val nativeInstall = layout.buildDirectory.dir("slate-install")
@@ -37,10 +40,15 @@ val buildNative by tasks.registering(Exec::class) {
         "--target", "gcanvas_android_lifecycle_test", "--components", "runtime"
     )
 }
-val stageNative by tasks.registering(Sync::class) {
-    dependsOn(buildNative)
-    from(nativeInstall.map { it.dir("lib") })
-    include("*.so")
-    into(layout.buildDirectory.dir("jniLibs/x86_64"))
+androidComponents.onVariants { variant ->
+    val variantName = variant.name.replaceFirstChar { it.uppercaseChar() }
+    val stageNative = tasks.register<StageNativeLibraries>("stage${variantName}Native") {
+        dependsOn(buildNative)
+        from(nativeInstall.map { it.dir("lib") })
+        include("*.so")
+        into(jniLibsDirectory.dir("x86_64"))
+    }
+    variant.sources.jniLibs?.addGeneratedSourceDirectory(
+        stageNative, StageNativeLibraries::jniLibsDirectory
+    )
 }
-tasks.named("preBuild") { dependsOn(stageNative) }

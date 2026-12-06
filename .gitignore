@@ -37,3 +37,5 @@
 /.env
 /build/
 /out/
+/gcanvas/tests/android/.gradle/
+/gcanvas/tests/android/**/build/
