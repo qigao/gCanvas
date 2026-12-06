@@ -1,3 +1,4 @@
+#include "font_atlas_packer.hpp"
 #include "gcanvas/font.hpp"
 #include "text_glyph_layout.hpp"
 
@@ -8,6 +9,7 @@
 #include <memory>
 #include <stdexcept>
 #include <type_traits>
+#include <utility>
 #include <vector>
 
 namespace gcanvas
@@ -195,52 +197,33 @@ namespace gcanvas
         auto face_guard = std::unique_ptr<std::remove_pointer_t<FT_Face>, decltype(&FT_Done_Face)>(
             face, &FT_Done_Face);
 
-        _name = FT_Get_Postscript_Name(face);
-
-
+        const char* postscript_name = FT_Get_Postscript_Name(face);
+        std::string name = postscript_name ? postscript_name : "";
         FT_Set_Pixel_Sizes(face, 0, LOADED_HEIGHT);
-        _line_height = (float)(face->size->metrics.height >> 6);
+        const auto line_height = static_cast<float>(face->size->metrics.height >> 6);
 
-        // quick and dirty max texture size estimate
-
-        unsigned int padding = 4;
-        unsigned int max_dim =
-            (int)((1 + (face->size->metrics.height >> 6)) * ceil(sqrt(face->num_glyphs)));
-
-        unsigned int tex_width = 1;
-        while (tex_width < max_dim && tex_width < 8192)
+        // Estimate the allocation. The packer checks every actual bitmap.
+        const double max_dim = (1.0 + line_height) * ceil(sqrt(face->num_glyphs));
+        unsigned int tex_width = 16;
+        while (tex_width < max_dim && tex_width < detail::FontAtlasPacker::max_side)
             tex_width <<= 1;
 
-        unsigned int tex_height = tex_width;
-        unsigned int buffer_size = tex_width * tex_height * 4;
-
+        const auto buffer_size = static_cast<std::size_t>(tex_width) * tex_width * 4;
         std::vector<unsigned char> pixels(buffer_size, 0);
-        unsigned int pen_x = padding, pen_y = padding;
+        detail::FontAtlasPacker packer(tex_width);
+        std::map<char32_t, character> characters;
 
-        FT_ULong charcode;
         FT_UInt gindex;
-
-        charcode = FT_Get_First_Char(face, &gindex);
-
-        FT_Int32 flags = FT_LOAD_RENDER;
-        if (FT_HAS_COLOR(face))
-        {
-            _is_color_font = true;
-            flags |= FT_LOAD_COLOR;
-        }
+        FT_ULong charcode = FT_Get_First_Char(face, &gindex);
+        const bool is_color_font = FT_HAS_COLOR(face);
+        const FT_Int32 flags = FT_LOAD_RENDER | (is_color_font ? FT_LOAD_COLOR : 0);
 
         while (gindex != 0)
-        //for (unsigned char gindex = 0; c < 128; c++)
         {
-
-            ft_error = FT_Load_Char(face, charcode, flags);                
-            FT_Bitmap* bmp = &face->glyph->bitmap;
-
-            if (pen_x + bmp->width + padding >= tex_width)
-            {
-                pen_x = padding;
-                pen_y += ((face->size->metrics.height >> 6) + 1) + padding;
-            }
+            if (FT_Load_Glyph(face, gindex, flags))
+                throw std::runtime_error("Could not rasterize font glyph");
+            const FT_Bitmap* bmp = &face->glyph->bitmap;
+            const auto [pen_x, pen_y] = packer.place(bmp->width, bmp->rows);
 
             if (bmp->pixel_mode == FT_PIXEL_MODE_BGRA)
             {
@@ -287,18 +270,16 @@ namespace gcanvas
                 (bmp->pixel_mode >= FT_PIXEL_MODE_LCD)
             };
 
-            _characters[static_cast<char32_t>(charcode)] = character;
-
-            if (bmp->width != 0 && bmp->rows != 0)
-            {
-                pen_x += bmp->width + 1 + padding;
-            }
-
-            // Next
+            characters.emplace(static_cast<char32_t>(charcode), character);
             charcode = FT_Get_Next_Char(face, charcode, &gindex);
         }
 
-        _texture_atlas = create_atlas(tex_width, tex_height, 4, pixels.data());
+        auto atlas = create_atlas(tex_width, tex_width, 4, pixels.data());
+        _name.swap(name);
+        _characters.swap(characters);
+        _line_height = line_height;
+        _is_color_font = is_color_font;
+        _texture_atlas = std::move(atlas);
     }
 
     int Font::fit_one_substring(std::u32string text, int width, int font_size) const
