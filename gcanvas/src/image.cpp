@@ -80,10 +80,22 @@ namespace gcanvas
 
     void Image::update_data(const unsigned char* data, std::size_t size)
     {
-        assign_pixels(data, size);
-        if (_owner != nullptr)
+        auto* previous_data = _data;
+        std::vector<std::uint8_t> previous_pixels;
+        // Keep the old allocation alive while copying a potentially aliased
+        // source and while the backend consumes the candidate synchronously.
+        previous_pixels.swap(_pixels);
+        try
         {
-            _owner->image_pixels_updated(*this);
+            assign_pixels(data, size);
+            if (_owner != nullptr)
+                _owner->image_pixels_updated(*this);
+        }
+        catch (...)
+        {
+            previous_pixels.swap(_pixels);
+            _data = previous_data;
+            throw;
         }
     }
 
