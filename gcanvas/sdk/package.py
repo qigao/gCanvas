@@ -67,11 +67,6 @@ def main():
     shutil.copyfile(ROOT / "LICENSE", license_dir / "PROJECT-LICENSE")
     shutil.copyfile(ROOT / "NOTICE", license_dir / "NOTICE")
     shutil.copyfile(ROOT / "THIRD_PARTY_NOTICES.md", license_dir / "THIRD_PARTY_NOTICES.md")
-    os_name, *_, arch = args.profile.split("-")
-    shader_inputs = ROOT / "build/desktop-shader-sdk" / f"{os_name}-{arch}"
-    dependency_licenses = shader_inputs / "share" / "licenses"
-    if dependency_licenses.is_dir():
-        shutil.copytree(dependency_licenses, license_dir.parent, dirs_exist_ok=True)
     provenance = {
         "product": "gCanvas",
         "version": version,
