@@ -2873,6 +2873,8 @@ namespace gcanvas
                     {static_cast<std::uint32_t>(area.x1-area.x0),
                      static_cast<std::uint32_t>(area.y1-area.y0)}};
             }
+            if (scissor.extent.width == 0U || scissor.extent.height == 0U)
+                continue;
             vkCmdSetScissor(command_buffer, 0, 1, &scissor);
             vkCmdBindIndexBuffer(command_buffer, indexBuffer, 0, VK_INDEX_TYPE_UINT32);
             vkCmdBindDescriptorSets(command_buffer, VK_PIPELINE_BIND_POINT_GRAPHICS,

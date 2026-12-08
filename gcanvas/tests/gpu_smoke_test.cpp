@@ -561,7 +561,10 @@ namespace
                     const bool inside = x >= x0 && x < x1 && y >= y0 && y < y1;
                     if ((inside ? pixel[0] < 250 : pixel[0] > 2) ||
                         pixel[1] > 2 || pixel[2] > 2 || pixel[3] < 250)
-                        check(false, "%s", (std::string("Physical clip pixel mismatch")).c_str());
+                        check(false,
+                              "Physical clip pixel mismatch dpi=%.2f at (%d,%d) inside=%d rgba=(%u,%u,%u,%u)",
+                              static_cast<double>(dpi), x, y, inside ? 1 : 0,
+                              pixel[0], pixel[1], pixel[2], pixel[3]);
                 }
             }
         }
