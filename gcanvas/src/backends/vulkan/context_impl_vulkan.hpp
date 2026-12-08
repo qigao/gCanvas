@@ -97,14 +97,18 @@ namespace gcanvas
             std::uint32_t blur_sample_count = 0;
         };
 
+        static constexpr VkSampleCountFlagBits msaa_samples = VK_SAMPLE_COUNT_4_BIT;
 #ifdef GCANVAS_ENABLE_SHADER_RUNTIME
         static constexpr std::size_t layer_depth_limit = 16U;
         struct layer_target
         {
-            VkImage image = VK_NULL_HANDLE, stencil = VK_NULL_HANDLE;
-            VmaAllocation image_allocation = nullptr, stencil_allocation = nullptr;
-            VkImageView view = VK_NULL_HANDLE, stencil_view = VK_NULL_HANDLE;
+            VkImage image = VK_NULL_HANDLE, msaa_image = VK_NULL_HANDLE, stencil = VK_NULL_HANDLE;
+            VmaAllocation image_allocation = nullptr, msaa_allocation = nullptr,
+                          stencil_allocation = nullptr;
+            VkImageView view = VK_NULL_HANDLE, msaa_view = VK_NULL_HANDLE,
+                        stencil_view = VK_NULL_HANDLE;
             VkFramebuffer framebuffer = VK_NULL_HANDLE;
+            VkFramebuffer filter_framebuffer = VK_NULL_HANDLE;
             VkDescriptorPool descriptor_pool = VK_NULL_HANDLE;
             VkDescriptorSet texture_set = VK_NULL_HANDLE;
         };
@@ -233,6 +237,7 @@ namespace gcanvas
         void prepare_layer_filter_pipeline(std::size_t program_index);
         VkRenderPass layer_clear_pass_ = VK_NULL_HANDLE;
         VkRenderPass layer_resume_pass_ = VK_NULL_HANDLE;
+        VkRenderPass layer_filter_pass_ = VK_NULL_HANDLE;
         VkSampler layer_sampler_ = VK_NULL_HANDLE;
         VkPipeline layer_pipeline_ = VK_NULL_HANDLE, layer_clipped_pipeline_ = VK_NULL_HANDLE;
         VkPipeline layer_child_pipeline_ = VK_NULL_HANDLE, layer_child_clipped_pipeline_ = VK_NULL_HANDLE;
@@ -289,6 +294,9 @@ namespace gcanvas
         uint32_t swapchainImageCount = 0;
         std::vector<VkImageView> imageViews;
         VkFormat stencilFormat = VK_FORMAT_UNDEFINED;
+        std::vector<VkImage> msaaColorImages;
+        std::vector<VmaAllocation> msaaColorAllocations;
+        std::vector<VkImageView> msaaColorImageViews;
         std::vector<VkImage> stencilImages;
         std::vector<VmaAllocation> stencilAllocations;
         std::vector<VkImageView> stencilImageViews;
@@ -435,7 +443,7 @@ namespace gcanvas
                 {
                     if (frame.layer_target_count > retained_depth)
                         retained_depth = frame.layer_target_count;
-                    scratch = scratch || frame.layer_filter_scratch.framebuffer != VK_NULL_HANDLE;
+                    scratch = scratch || frame.layer_filter_scratch.filter_framebuffer != VK_NULL_HANDLE;
                 }
             }
             return {depth < layer_depth_limit ? depth : layer_depth_limit, count,
@@ -478,10 +486,11 @@ namespace gcanvas
         void create_swapchain();
         void check_surface_support();
         void create_image_views();
-        void create_stencil_resources();
-        void destroy_stencil_resources() noexcept;
+        void create_msaa_attachments();
+        void destroy_msaa_attachments() noexcept;
         void create_render_pass();
         VkRenderPass create_target_render_pass(bool resume, bool segmented = false);
+        VkRenderPass create_filter_render_pass();
         void create_descriptor_set_layout();
         void create_pipeline();
         void create_legacy_pipelines(legacy_pipeline_set& target, TargetAlphaMode mode);

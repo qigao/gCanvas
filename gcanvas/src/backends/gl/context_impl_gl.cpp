@@ -1410,10 +1410,6 @@ namespace GCANVAS_GL_PROFILE_NAMESPACE
             if (width != _width || height != _height ||
                 queued_layer_width_ != _width || queued_layer_height_ != _height)
                 throw std::logic_error("Layer frame extent changed before submission");
-            GLint samples = 0;
-            glGetIntegerv(GL_SAMPLES, &samples);
-            if (samples != 0)
-                throw std::invalid_argument("Layer requires a single-sample parent");
             glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &parent_draw_framebuffer);
             glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &parent_read_framebuffer);
             // Prepare before clearing/mutating any parent pixels. Failed
@@ -1517,7 +1513,7 @@ namespace GCANVAS_GL_PROFILE_NAMESPACE
                 scope.opacity = impl->draw_call_indices[i].layer_opacity;
                 scope.filter = impl->draw_call_indices[i].layer_filter;
                 scope.filter_index = impl->draw_call_indices[i].layer_filter_index;
-                glBindFramebuffer(GL_FRAMEBUFFER, layer_targets_[draw_layer_depth].framebuffer);
+                glBindFramebuffer(GL_FRAMEBUFFER, layer_targets_[draw_layer_depth].msaa_framebuffer);
                 ++draw_layer_depth;
                 if (local_layer_region_)
                 {
@@ -1548,6 +1544,15 @@ namespace GCANVAS_GL_PROFILE_NAMESPACE
                 // Restore the immediate parent, not always the root framebuffer.
                 --draw_layer_depth;
                 const auto& scope = layer_scopes[draw_layer_depth];
+                // Resolve the 4x MSAA layer renderbuffer into its single-sample texture.
+                glDisable(GL_SCISSOR_TEST);
+                glBindFramebuffer(GL_READ_FRAMEBUFFER,
+                                  layer_targets_[draw_layer_depth].msaa_framebuffer);
+                glBindFramebuffer(GL_DRAW_FRAMEBUFFER,
+                                  layer_targets_[draw_layer_depth].framebuffer);
+                glBlitFramebuffer(0, 0, layer_width_, layer_height_,
+                                  0, 0, layer_width_, layer_height_,
+                                  GL_COLOR_BUFFER_BIT, GL_NEAREST);
 #if defined(GCANVAS_ENABLE_SHADER_RUNTIME)
                 if (scope.filter)
                     execute_layer_filter(layer_targets_[draw_layer_depth],
@@ -1556,7 +1561,7 @@ namespace GCANVAS_GL_PROFILE_NAMESPACE
                 const bool parent_is_layer = draw_layer_depth != 0;
                 if (parent_is_layer)
                     glBindFramebuffer(GL_FRAMEBUFFER,
-                                      layer_targets_[draw_layer_depth - 1U].framebuffer);
+                                      layer_targets_[draw_layer_depth - 1U].msaa_framebuffer);
                 else
                 {
                     glBindFramebuffer(GL_DRAW_FRAMEBUFFER,
@@ -2555,9 +2560,11 @@ namespace GCANVAS_GL_PROFILE_NAMESPACE
 
     void ContextImplGl::destroy_layer_target(layer_target& target) noexcept
     {
+        glDeleteFramebuffers(1, &target.msaa_framebuffer);
+        glDeleteRenderbuffers(1, &target.msaa_color);
+        glDeleteRenderbuffers(1, &target.msaa_stencil);
         glDeleteFramebuffers(1, &target.framebuffer);
         glDeleteTextures(1, &target.texture);
-        glDeleteRenderbuffers(1, &target.stencil);
         target = {};
     }
 
@@ -2768,11 +2775,10 @@ void main() {
         GLint candidate_source = -1, candidate_opacity = -1, candidate_origin = -1;
         try
         {
-            const auto allocate = [&](layer_target& target) {
+            const auto allocate = [&](layer_target& target, bool with_msaa) {
                 glGenFramebuffers(1, &target.framebuffer);
                 glGenTextures(1, &target.texture);
-                glGenRenderbuffers(1, &target.stencil);
-                if (!target.framebuffer || !target.texture || !target.stencil)
+                if (!target.framebuffer || !target.texture)
                     throw std::runtime_error("Layer target allocation failed");
                 glBindFramebuffer(GL_FRAMEBUFFER, target.framebuffer);
                 glBindTexture(GL_TEXTURE_2D, target.texture);
@@ -2785,17 +2791,33 @@ void main() {
                 glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
                 glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0,
                                        GL_TEXTURE_2D, target.texture, 0);
-                glBindRenderbuffer(GL_RENDERBUFFER, target.stencil);
-                glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH24_STENCIL8, width, height);
-                glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT,
-                                          GL_RENDERBUFFER, target.stencil);
                 if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE)
-                    throw std::runtime_error("Layer target framebuffer incomplete");
+                    throw std::runtime_error("Layer resolve framebuffer incomplete");
+                if (with_msaa)
+                {
+                    glGenFramebuffers(1, &target.msaa_framebuffer);
+                    glGenRenderbuffers(1, &target.msaa_color);
+                    glGenRenderbuffers(1, &target.msaa_stencil);
+                    if (!target.msaa_framebuffer || !target.msaa_color || !target.msaa_stencil)
+                        throw std::runtime_error("Layer MSAA target allocation failed");
+                    glBindFramebuffer(GL_FRAMEBUFFER, target.msaa_framebuffer);
+                    glBindRenderbuffer(GL_RENDERBUFFER, target.msaa_color);
+                    glRenderbufferStorageMultisample(GL_RENDERBUFFER, 4, GL_RGBA8, width, height);
+                    glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0,
+                                              GL_RENDERBUFFER, target.msaa_color);
+                    glBindRenderbuffer(GL_RENDERBUFFER, target.msaa_stencil);
+                    glRenderbufferStorageMultisample(GL_RENDERBUFFER, 4, GL_DEPTH24_STENCIL8,
+                                                     width, height);
+                    glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT,
+                                              GL_RENDERBUFFER, target.msaa_stencil);
+                    if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE)
+                        throw std::runtime_error("Layer MSAA framebuffer incomplete");
+                }
             };
             for (std::size_t i = layer_target_count_; i < layer_peak_depth_; ++i)
-                allocate(candidates[i]);
+                allocate(candidates[i], true);
             if (layer_needs_filter_ && layer_filter_scratch_.framebuffer == 0)
-                allocate(candidate_scratch);
+                allocate(candidate_scratch, false);
 
             if (layer_program_ == 0)
             {

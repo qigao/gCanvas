@@ -83,7 +83,8 @@ VkPipeline create_image_pipeline(VkDevice device, VkRenderPass render_pass,
                                  VkPipelineLayout layout, VkShaderModule vertex,
                                  VkShaderModule fragment, bool clipped,
                                  TargetAlphaMode target_alpha, bool associated_source = false,
-                                 bool replace = false)
+                                 bool replace = false,
+                                 VkSampleCountFlagBits sample_count = ContextImplVulkan::msaa_samples)
 {
     std::array<VkPipelineShaderStageCreateInfo, 2> stages{};
     for (auto& stage : stages)
@@ -111,7 +112,7 @@ VkPipeline create_image_pipeline(VkDevice device, VkRenderPass render_pass,
     raster.frontFace = VK_FRONT_FACE_CLOCKWISE;
     raster.lineWidth = 1.0f;
     VkPipelineMultisampleStateCreateInfo samples{VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO};
-    samples.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
+    samples.rasterizationSamples = sample_count;
     VkPipelineColorBlendAttachmentState attachment{};
     attachment.blendEnable = replace ? VK_FALSE : VK_TRUE;
     attachment.srcColorBlendFactor = associated_source
@@ -466,9 +467,12 @@ void ContextImplVulkan::destroy_layer_target(layer_target& target) noexcept
     auto* shared = VulkanSharedInfo::getInstance();
     const auto device = shared->device;
     if (target.descriptor_pool) vkDestroyDescriptorPool(device, target.descriptor_pool, nullptr);
+    if (target.filter_framebuffer) vkDestroyFramebuffer(device, target.filter_framebuffer, nullptr);
     if (target.framebuffer) vkDestroyFramebuffer(device, target.framebuffer, nullptr);
+    if (target.msaa_view) vkDestroyImageView(device, target.msaa_view, nullptr);
     if (target.view) vkDestroyImageView(device, target.view, nullptr);
     if (target.stencil_view) vkDestroyImageView(device, target.stencil_view, nullptr);
+    if (target.msaa_image) vmaDestroyImage(shared->allocator, target.msaa_image, target.msaa_allocation);
     if (target.image) vmaDestroyImage(shared->allocator, target.image, target.image_allocation);
     if (target.stencil) vmaDestroyImage(shared->allocator, target.stencil, target.stencil_allocation);
     target = {};
@@ -505,8 +509,9 @@ void ContextImplVulkan::destroy_layer_resources() noexcept
     if (layer_sampler_) vkDestroySampler(device, layer_sampler_, nullptr);
     if (layer_clear_pass_) vkDestroyRenderPass(device, layer_clear_pass_, nullptr);
     if (layer_resume_pass_) vkDestroyRenderPass(device, layer_resume_pass_, nullptr);
+    if (layer_filter_pass_) vkDestroyRenderPass(device, layer_filter_pass_, nullptr);
     layer_sampler_ = VK_NULL_HANDLE;
-    layer_clear_pass_ = layer_resume_pass_ = VK_NULL_HANDLE;
+    layer_clear_pass_ = layer_resume_pass_ = layer_filter_pass_ = VK_NULL_HANDLE;
 }
 
 void ContextImplVulkan::prepare_layer_filter_pipeline(std::size_t program_index)
@@ -526,9 +531,9 @@ void ContextImplVulkan::prepare_layer_filter_pipeline(std::size_t program_index)
     const auto module = shader_module(device, words.data(), words.size());
     try
     {
-        filter.pipeline = create_image_pipeline(device, layer_clear_pass_,
+        filter.pipeline = create_image_pipeline(device, layer_filter_pass_,
             image_pipeline_layout_, image_vertex_module_, module, false,
-            TargetAlphaMode::PremultipliedSourceOver, true, true);
+            TargetAlphaMode::PremultipliedSourceOver, true, true, VK_SAMPLE_COUNT_1_BIT);
     }
     catch (...)
     {
@@ -572,7 +577,7 @@ void ContextImplVulkan::prepare_layer_resources(frame_resources& frame)
             return true;
         });
     if (frame.layer_target_count >= layer_peak_depth_ && filters_ready &&
-        (!layer_needs_filter_ || frame.layer_filter_scratch.framebuffer != VK_NULL_HANDLE))
+        (!layer_needs_filter_ || frame.layer_filter_scratch.filter_framebuffer != VK_NULL_HANDLE))
     {
         frame.local_layer_pool = local_layer_region_.has_value();
         return;
@@ -584,16 +589,16 @@ void ContextImplVulkan::prepare_layer_resources(frame_resources& frame)
         VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BLEND_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT;
     if ((properties.optimalTilingFeatures & required) != required)
         throw std::runtime_error("Vulkan layer format does not support blended sampled targets");
-    const auto allocate_image = [&](VkFormat format, VkImageUsageFlags usage,
-                                   VkImageAspectFlags aspect, VkImage& image,
-                                   VmaAllocation& allocation, VkImageView& view)
+    const auto allocate_image = [&](VkFormat format, VkSampleCountFlagBits samples,
+                                   VkImageUsageFlags usage, VkImageAspectFlags aspect,
+                                   VkImage& image, VmaAllocation& allocation, VkImageView& view)
     {
         VkImageCreateInfo info{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
         info.imageType = VK_IMAGE_TYPE_2D;
         info.format = format;
         info.extent = {extent.width, extent.height, 1};
         info.mipLevels = info.arrayLayers = 1;
-        info.samples = VK_SAMPLE_COUNT_1_BIT;
+        info.samples = samples;
         info.tiling = VK_IMAGE_TILING_OPTIMAL;
         info.usage = usage;
         info.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
@@ -612,13 +617,14 @@ void ContextImplVulkan::prepare_layer_resources(frame_resources& frame)
     };
     const auto previous_count = frame.layer_target_count;
     const bool new_shared = layer_resume_pass_ == VK_NULL_HANDLE;
-    const bool new_scratch = layer_needs_filter_ && !frame.layer_filter_scratch.framebuffer;
+    const bool new_scratch = layer_needs_filter_ && !frame.layer_filter_scratch.filter_framebuffer;
     try
     {
         if (new_shared)
         {
             layer_clear_pass_ = create_target_render_pass(false, true);
             layer_resume_pass_ = create_target_render_pass(true, true);
+            layer_filter_pass_ = create_filter_render_pass();
             VkSamplerCreateInfo sampler{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
             sampler.magFilter = sampler.minFilter = VK_FILTER_NEAREST;
             sampler.mipmapMode = VK_SAMPLER_MIPMAP_MODE_NEAREST;
@@ -648,23 +654,41 @@ void ContextImplVulkan::prepare_layer_resources(frame_resources& frame)
 
         // The host or the managed frame fence has completed this slot.
         // Allocate each private target through the same attachment/descriptor path.
-        const auto allocate_target = [&](layer_target& target)
+        const auto allocate_target = [&](layer_target& target, bool with_msaa)
         {
-            allocate_image(selectedImageFormat, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT |
-                            VK_IMAGE_USAGE_SAMPLED_BIT, VK_IMAGE_ASPECT_COLOR_BIT,
+            allocate_image(selectedImageFormat, VK_SAMPLE_COUNT_1_BIT,
+                            VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
+                            VK_IMAGE_ASPECT_COLOR_BIT,
                             target.image, target.image_allocation, target.view);
-            allocate_image(stencilFormat, VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT,
-                            VK_IMAGE_ASPECT_STENCIL_BIT, target.stencil,
-                            target.stencil_allocation, target.stencil_view);
-            const VkImageView attachments[] = {target.view, target.stencil_view};
-            VkFramebufferCreateInfo fb{VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO};
-            fb.renderPass = layer_clear_pass_;
-            fb.attachmentCount = 2;
-            fb.pAttachments = attachments;
-            fb.width = extent.width;
-            fb.height = extent.height;
-            fb.layers = 1;
-            vku::err_check(vkCreateFramebuffer(device, &fb, nullptr, &target.framebuffer));
+            VkFramebufferCreateInfo filter_fb{VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO};
+            filter_fb.renderPass = layer_filter_pass_;
+            filter_fb.attachmentCount = 1;
+            filter_fb.pAttachments = &target.view;
+            filter_fb.width = extent.width;
+            filter_fb.height = extent.height;
+            filter_fb.layers = 1;
+            vku::err_check(vkCreateFramebuffer(device, &filter_fb, nullptr,
+                                               &target.filter_framebuffer));
+            if (with_msaa)
+            {
+                allocate_image(selectedImageFormat, msaa_samples,
+                                VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT, VK_IMAGE_ASPECT_COLOR_BIT,
+                                target.msaa_image, target.msaa_allocation, target.msaa_view);
+                allocate_image(stencilFormat, msaa_samples,
+                                VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT,
+                                VK_IMAGE_ASPECT_STENCIL_BIT, target.stencil,
+                                target.stencil_allocation, target.stencil_view);
+                const VkImageView attachments[] = {target.msaa_view, target.stencil_view,
+                                                   target.view};
+                VkFramebufferCreateInfo fb{VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO};
+                fb.renderPass = layer_clear_pass_;
+                fb.attachmentCount = 3;
+                fb.pAttachments = attachments;
+                fb.width = extent.width;
+                fb.height = extent.height;
+                fb.layers = 1;
+                vku::err_check(vkCreateFramebuffer(device, &fb, nullptr, &target.framebuffer));
+            }
 
             const VkDescriptorPoolSize sizes[] = {{VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1},
                                                    {VK_DESCRIPTOR_TYPE_SAMPLER, 1}};
@@ -698,9 +722,9 @@ void ContextImplVulkan::prepare_layer_resources(frame_resources& frame)
                                    writes.data(), 0, nullptr);
         };
         for (std::size_t i = previous_count; i < layer_peak_depth_; ++i)
-            allocate_target(frame.layer_targets[i]);
+            allocate_target(frame.layer_targets[i], true);
         if (new_scratch)
-            allocate_target(frame.layer_filter_scratch);
+            allocate_target(frame.layer_filter_scratch, false);
         frame.layer_target_count = (std::max)(previous_count, layer_peak_depth_);
         frame.layer_extent = extent;
         frame.local_layer_pool = local_layer_region_.has_value();
@@ -768,7 +792,14 @@ void ContextImplVulkan::record_layer_frame(VkCommandBuffer command_buffer, VkFra
                                  std::uint32_t instance, std::uint32_t parameter_offset,
                                  std::size_t program_index, std::size_t pass_index)
     {
-        begin_pass(layer_clear_pass_, output.framebuffer, VkClearValue{}, frame.layer_extent);
+        VkRenderPassBeginInfo info{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
+        info.renderPass = layer_filter_pass_;
+        info.framebuffer = output.filter_framebuffer;
+        info.renderArea.extent = frame.layer_extent;
+        VkClearValue clear{};
+        info.clearValueCount = 1;
+        info.pClearValues = &clear;
+        vkCmdBeginRenderPass(command_buffer, &info, VK_SUBPASS_CONTENTS_INLINE);
         VkViewport viewport{};
         viewport.width = static_cast<float>(frame.layer_extent.width);
         viewport.height = static_cast<float>(frame.layer_extent.height);

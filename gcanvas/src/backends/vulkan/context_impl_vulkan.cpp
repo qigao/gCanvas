@@ -797,7 +797,7 @@ namespace gcanvas
     {
         // Admission bounds the actual pool before allocation.
         return static_cast<std::size_t>(frame.layer_extent.width) * frame.layer_extent.height *
-            (frame.layer_target_count + (frame.layer_filter_scratch.framebuffer ? 1U : 0U));
+            (frame.layer_target_count + (frame.layer_filter_scratch.filter_framebuffer ? 1U : 0U));
     }
 
     void ContextImplVulkan::begin_layer(float opacity)
@@ -924,7 +924,7 @@ namespace gcanvas
             if (frame.layer_extent.width == extent.width && frame.layer_extent.height == extent.height)
             {
                 peak = (std::max)(peak, frame.layer_target_count);
-                scratch = scratch || frame.layer_filter_scratch.framebuffer != VK_NULL_HANDLE;
+                scratch = scratch || frame.layer_filter_scratch.filter_framebuffer != VK_NULL_HANDLE;
             }
         const auto budget = detail::check_full_layer_budget(static_cast<int>(extent.width),
             static_cast<int>(extent.height), peak, scratch, slot_count, layer_work_units_,
@@ -2032,7 +2032,7 @@ namespace gcanvas
 
     }
 
-    void ContextImplVulkan::create_stencil_resources()
+    void ContextImplVulkan::create_msaa_attachments()
     {
         const std::array<VkFormat, 2> candidates = {VK_FORMAT_D24_UNORM_S8_UINT,
                                                      VK_FORMAT_D32_SFLOAT_S8_UINT};
@@ -2053,11 +2053,44 @@ namespace gcanvas
 
         const VkDevice device = VulkanSharedInfo::getInstance()->device;
         const VmaAllocator allocator = VulkanSharedInfo::getInstance()->allocator;
+        msaaColorImages.assign(swapchainImageCount, VK_NULL_HANDLE);
+        msaaColorAllocations.assign(swapchainImageCount, nullptr);
+        msaaColorImageViews.assign(swapchainImageCount, VK_NULL_HANDLE);
         stencilImages.assign(swapchainImageCount, VK_NULL_HANDLE);
         stencilAllocations.assign(swapchainImageCount, nullptr);
         stencilImageViews.assign(swapchainImageCount, VK_NULL_HANDLE);
         for (std::uint32_t index = 0; index < swapchainImageCount; ++index)
         {
+            VkImageCreateInfo color_info{};
+            color_info.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
+            color_info.imageType = VK_IMAGE_TYPE_2D;
+            color_info.format = selectedImageFormat;
+            color_info.extent = {swapchainExtent.width, swapchainExtent.height, 1};
+            color_info.mipLevels = 1;
+            color_info.arrayLayers = 1;
+            color_info.samples = msaa_samples;
+            color_info.tiling = VK_IMAGE_TILING_OPTIMAL;
+            color_info.usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
+            color_info.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+            color_info.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+            VmaAllocationCreateInfo allocation_info{};
+            allocation_info.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
+            allocation_info.requiredFlags = VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT;
+            vku::err_check(vmaCreateImage(allocator, &color_info, &allocation_info,
+                                          &msaaColorImages[index], &msaaColorAllocations[index],
+                                          nullptr));
+
+            VkImageViewCreateInfo color_view{};
+            color_view.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
+            color_view.image = msaaColorImages[index];
+            color_view.viewType = VK_IMAGE_VIEW_TYPE_2D;
+            color_view.format = selectedImageFormat;
+            color_view.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+            color_view.subresourceRange.levelCount = 1;
+            color_view.subresourceRange.layerCount = 1;
+            vku::err_check(vkCreateImageView(device, &color_view, nullptr,
+                                             &msaaColorImageViews[index]));
+
             VkImageCreateInfo image_info{};
             image_info.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
             image_info.imageType = VK_IMAGE_TYPE_2D;
@@ -2065,14 +2098,11 @@ namespace gcanvas
             image_info.extent = {swapchainExtent.width, swapchainExtent.height, 1};
             image_info.mipLevels = 1;
             image_info.arrayLayers = 1;
-            image_info.samples = VK_SAMPLE_COUNT_1_BIT;
+            image_info.samples = msaa_samples;
             image_info.tiling = VK_IMAGE_TILING_OPTIMAL;
             image_info.usage = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT;
             image_info.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
             image_info.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
-            VmaAllocationCreateInfo allocation_info{};
-            allocation_info.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
-            allocation_info.requiredFlags = VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT;
             vku::err_check(vmaCreateImage(allocator, &image_info, &allocation_info,
                                           &stencilImages[index], &stencilAllocations[index],
                                           nullptr));
@@ -2090,10 +2120,19 @@ namespace gcanvas
         }
     }
 
-    void ContextImplVulkan::destroy_stencil_resources() noexcept
+    void ContextImplVulkan::destroy_msaa_attachments() noexcept
     {
         const VkDevice device = VulkanSharedInfo::getInstance()->device;
         const VmaAllocator allocator = VulkanSharedInfo::getInstance()->allocator;
+        for (VkImageView view : msaaColorImageViews)
+            if (view != VK_NULL_HANDLE)
+                vkDestroyImageView(device, view, nullptr);
+        for (std::size_t index = 0; index < msaaColorImages.size(); ++index)
+            if (msaaColorImages[index] != VK_NULL_HANDLE)
+                vmaDestroyImage(allocator, msaaColorImages[index], msaaColorAllocations[index]);
+        msaaColorImageViews.clear();
+        msaaColorImages.clear();
+        msaaColorAllocations.clear();
         for (VkImageView view : stencilImageViews)
             if (view != VK_NULL_HANDLE)
                 vkDestroyImageView(device, view, nullptr);
@@ -2115,29 +2154,25 @@ namespace gcanvas
 
     VkRenderPass ContextImplVulkan::create_target_render_pass(bool resume, bool segmented)
     {
-        // Resume shares the existing compatible attachment/subpass contract;
-        // only the root color load operation and initial layout change.
-        // Stencil is cleared and the retained clip geometry is replayed.
-        // --------------- Create Attachment Description ---------------
-
-        VkAttachmentDescription attachmentDescription{};
-        attachmentDescription.flags = 0;
-        attachmentDescription.format = selectedImageFormat;
-        attachmentDescription.samples = VK_SAMPLE_COUNT_1_BIT;
-        attachmentDescription.loadOp = resume ? VK_ATTACHMENT_LOAD_OP_LOAD
-                                              : VK_ATTACHMENT_LOAD_OP_CLEAR;
-        attachmentDescription.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
-        attachmentDescription.stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
-        attachmentDescription.stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
-        attachmentDescription.initialLayout = resume ? VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL
-                                                     : VK_IMAGE_LAYOUT_UNDEFINED;
-        attachmentDescription.finalLayout = external_target_ != nullptr || segmented
-                                                ? VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL
-                                                : VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
+        // 4x MSAA color + 4x MSAA stencil resolved to the 1x target attachment
+        // (swapchain image, external capture target, or layer texture).
+        // Resume preserves the 4x MSAA color attachment via LOAD while clearing
+        // stencil for clip replay.
+        VkAttachmentDescription msaaColorAttachment{};
+        msaaColorAttachment.format = selectedImageFormat;
+        msaaColorAttachment.samples = msaa_samples;
+        msaaColorAttachment.loadOp = resume ? VK_ATTACHMENT_LOAD_OP_LOAD
+                                            : VK_ATTACHMENT_LOAD_OP_CLEAR;
+        msaaColorAttachment.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+        msaaColorAttachment.stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+        msaaColorAttachment.stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
+        msaaColorAttachment.initialLayout = resume ? VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL
+                                                   : VK_IMAGE_LAYOUT_UNDEFINED;
+        msaaColorAttachment.finalLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
 
         VkAttachmentDescription stencilAttachment{};
         stencilAttachment.format = stencilFormat;
-        stencilAttachment.samples = VK_SAMPLE_COUNT_1_BIT;
+        stencilAttachment.samples = msaa_samples;
         stencilAttachment.loadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
         stencilAttachment.storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
         stencilAttachment.stencilLoadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
@@ -2145,64 +2180,51 @@ namespace gcanvas
         stencilAttachment.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
         stencilAttachment.finalLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
 
-        // --------------- Create Attachment Reference ---------------
+        VkAttachmentDescription resolveAttachment{};
+        resolveAttachment.format = selectedImageFormat;
+        resolveAttachment.samples = VK_SAMPLE_COUNT_1_BIT;
+        resolveAttachment.loadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+        resolveAttachment.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+        resolveAttachment.stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+        resolveAttachment.stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
+        resolveAttachment.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+        resolveAttachment.finalLayout = external_target_ != nullptr || segmented
+                                            ? VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL
+                                            : VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
 
-        VkAttachmentReference attachmentReference{};
-        attachmentReference.attachment = 0;
-        attachmentReference.layout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
-
-        VkAttachmentReference stencilReference{};
-        stencilReference.attachment = 1;
-        stencilReference.layout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
-
-        // --------------- Create Subpass Desciption ---------------
+        VkAttachmentReference colorReference{0, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL};
+        VkAttachmentReference stencilReference{1, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL};
+        VkAttachmentReference resolveReference{2, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL};
 
         VkSubpassDescription subpassDescription{};
-        subpassDescription.flags = 0;
         subpassDescription.pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS;
-        subpassDescription.inputAttachmentCount = 0;
-        subpassDescription.pInputAttachments = nullptr;
         subpassDescription.colorAttachmentCount = 1;
-        subpassDescription.pColorAttachments = &attachmentReference;
-        subpassDescription.pResolveAttachments = nullptr;
+        subpassDescription.pColorAttachments = &colorReference;
+        subpassDescription.pResolveAttachments = &resolveReference;
         subpassDescription.pDepthStencilAttachment = &stencilReference;
-        subpassDescription.preserveAttachmentCount = 0;
-        subpassDescription.pPreserveAttachments = nullptr;
-
-        // --------------- Create Subpass Dependency ---------------
 
         VkSubpassDependency subpassDependency{};
         subpassDependency.srcSubpass = VK_SUBPASS_EXTERNAL;
         subpassDependency.dstSubpass = 0;
         subpassDependency.srcStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT |
-                                         VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT;
-        subpassDependency.dstStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT |
+                                         VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT |
+                                         VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT |
                                          VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT;
-        subpassDependency.srcAccessMask = 0;
+        subpassDependency.dstStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT |
+                                         VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT |
+                                         VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT;
+        subpassDependency.srcAccessMask = VK_ACCESS_SHADER_READ_BIT |
+                                          VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT |
+                                          VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
         subpassDependency.dstAccessMask =
             VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT |
             VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT |
             VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
-        // Both CLEAR and LOAD passes use the same dependency contract so
-        // attachment compatibility is retained. A reused private image may
-        // have been sampled in the previous parent segment.
-        // All root/segmented/child passes must have identical dependencies.
-        // Sibling reuse may follow a sampled read, even on additive roots.
-        subpassDependency.srcStageMask |= VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT |
-                                          VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT;
-        subpassDependency.dstStageMask |= VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT;
-        subpassDependency.srcAccessMask = VK_ACCESS_SHADER_READ_BIT |
-            VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
-        subpassDependency.dependencyFlags = 0;
 
-        // --------------- Create Render Pass Create Info ---------------
-
+        const std::array<VkAttachmentDescription, 3> attachments = {
+            msaaColorAttachment, stencilAttachment, resolveAttachment};
         VkRenderPassCreateInfo renderPassCreateInfo{};
         renderPassCreateInfo.sType = VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO;
-        renderPassCreateInfo.pNext = nullptr;
-        renderPassCreateInfo.flags = 0;
-        const std::array<VkAttachmentDescription, 2> attachments = {
-            attachmentDescription, stencilAttachment};
         renderPassCreateInfo.attachmentCount = static_cast<std::uint32_t>(attachments.size());
         renderPassCreateInfo.pAttachments = attachments.data();
         renderPassCreateInfo.subpassCount = 1;
@@ -2210,11 +2232,51 @@ namespace gcanvas
         renderPassCreateInfo.dependencyCount = 1;
         renderPassCreateInfo.pDependencies = &subpassDependency;
 
-        // --------------- Create Render Pass ---------------
-
         VkRenderPass result = VK_NULL_HANDLE;
         vku::err_check(vkCreateRenderPass(VulkanSharedInfo::getInstance()->device,
                                           &renderPassCreateInfo, nullptr, &result));
+        return result;
+    }
+
+    VkRenderPass ContextImplVulkan::create_filter_render_pass()
+    {
+        VkAttachmentDescription colorAttachment{};
+        colorAttachment.format = selectedImageFormat;
+        colorAttachment.samples = VK_SAMPLE_COUNT_1_BIT;
+        colorAttachment.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
+        colorAttachment.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+        colorAttachment.stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+        colorAttachment.stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
+        colorAttachment.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+        colorAttachment.finalLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+
+        VkAttachmentReference colorReference{0, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL};
+        VkSubpassDescription subpass{};
+        subpass.pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS;
+        subpass.colorAttachmentCount = 1;
+        subpass.pColorAttachments = &colorReference;
+
+        VkSubpassDependency dependency{};
+        dependency.srcSubpass = VK_SUBPASS_EXTERNAL;
+        dependency.dstSubpass = 0;
+        dependency.srcStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT |
+                                  VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
+        dependency.dstStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
+        dependency.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_SHADER_READ_BIT;
+        dependency.dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+
+        VkRenderPassCreateInfo info{};
+        info.sType = VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO;
+        info.attachmentCount = 1;
+        info.pAttachments = &colorAttachment;
+        info.subpassCount = 1;
+        info.pSubpasses = &subpass;
+        info.dependencyCount = 1;
+        info.pDependencies = &dependency;
+
+        VkRenderPass result = VK_NULL_HANDLE;
+        vku::err_check(vkCreateRenderPass(VulkanSharedInfo::getInstance()->device,
+                                          &info, nullptr, &result));
         return result;
     }
 
@@ -2416,7 +2478,7 @@ namespace gcanvas
             VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO;
         pipelineMultisampleStateCreateInfo.pNext = nullptr;
         pipelineMultisampleStateCreateInfo.flags = 0;
-        pipelineMultisampleStateCreateInfo.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
+        pipelineMultisampleStateCreateInfo.rasterizationSamples = msaa_samples;
         pipelineMultisampleStateCreateInfo.sampleShadingEnable = VK_FALSE;
         pipelineMultisampleStateCreateInfo.minSampleShading = 0.0f;
         pipelineMultisampleStateCreateInfo.pSampleMask = nullptr;
@@ -2675,8 +2737,9 @@ namespace gcanvas
 
         for (uint32_t i = 0; i < swapchainImageCount; ++i)
         {
-            const std::array<VkImageView, 2> attachments = {imageViews[i],
-                                                            stencilImageViews[i]};
+            const std::array<VkImageView, 3> attachments = {msaaColorImageViews[i],
+                                                            stencilImageViews[i],
+                                                            imageViews[i]};
             VkFramebufferCreateInfo frameBufferCreateInfo{};
             frameBufferCreateInfo.sType = VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO;
             frameBufferCreateInfo.pNext = nullptr;
@@ -3303,7 +3366,7 @@ namespace gcanvas
         for (VkFramebuffer framebuffer : frameBuffers)
             if (framebuffer != VK_NULL_HANDLE)
                 vkDestroyFramebuffer(device, framebuffer, nullptr);
-        destroy_stencil_resources();
+        destroy_msaa_attachments();
         for (VkImageView image_view : imageViews)
             if (image_view != VK_NULL_HANDLE)
                 vkDestroyImageView(device, image_view, nullptr);
@@ -3381,7 +3444,7 @@ namespace gcanvas
             for (VkFramebuffer framebuffer : frameBuffers)
                 if (framebuffer != VK_NULL_HANDLE)
                     vkDestroyFramebuffer(device, framebuffer, nullptr);
-            destroy_stencil_resources();
+            destroy_msaa_attachments();
             for (VkImageView image_view : imageViews)
                 if (image_view != VK_NULL_HANDLE)
                     vkDestroyImageView(device, image_view, nullptr);
@@ -3397,7 +3460,7 @@ namespace gcanvas
             if (old_swapchain != VK_NULL_HANDLE)
                 vkDestroySwapchainKHR(device, old_swapchain, nullptr);
             create_image_views();
-            create_stencil_resources();
+            create_msaa_attachments();
             const bool formats_changed = renderPass == VK_NULL_HANDLE ||
                                          selectedImageFormat != renderPassImageFormat ||
                                          stencilFormat != renderPassStencilFormat;
@@ -3462,7 +3525,7 @@ namespace gcanvas
 
             create_swapchain();
             create_image_views();
-            create_stencil_resources();
+            create_msaa_attachments();
             create_render_pass();
             create_descriptor_set_layout();
             create_pipeline();
@@ -3553,7 +3616,7 @@ namespace gcanvas
             swapchainExtent = external_target_->extent;
             initialize_limits();
             create_image_views();
-            create_stencil_resources();
+            create_msaa_attachments();
             create_render_pass();
             create_descriptor_set_layout();
             create_pipeline();
@@ -3627,7 +3690,7 @@ namespace gcanvas
                 vkDestroyFramebuffer(device, framebuffer, nullptr);
         if (renderPass != VK_NULL_HANDLE)
             vkDestroyRenderPass(device, renderPass, nullptr);
-        destroy_stencil_resources();
+        destroy_msaa_attachments();
         for (VkImageView image_view : imageViews)
             if (image_view != VK_NULL_HANDLE)
                 vkDestroyImageView(device, image_view, nullptr);

@@ -78,6 +78,8 @@ namespace gcanvas::android
                 EGL_BLUE_SIZE, 8,
                 EGL_ALPHA_SIZE, 8,
                 EGL_STENCIL_SIZE, 8,
+                EGL_SAMPLE_BUFFERS, 1,
+                EGL_SAMPLES, 4,
                 EGL_NONE,
             };
             EGLint config_count = 0;

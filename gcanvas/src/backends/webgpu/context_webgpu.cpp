@@ -24,6 +24,7 @@ namespace
 {
 constexpr auto stencil_format = wgpu::TextureFormat::Stencil8;
 constexpr auto layer_format = wgpu::TextureFormat::RGBA8Unorm;
+constexpr std::uint32_t msaa_sample_count = 4;
 constexpr std::size_t max_layer_depth = 16;
 constexpr std::uint32_t path_bit = 1;
 constexpr std::uint32_t clip_bit = 2;
@@ -83,6 +84,7 @@ struct LayerScope
 struct LayerTarget
 {
     wgpu::TextureView color;
+    wgpu::TextureView msaa_color;
     wgpu::TextureView stencil;
     wgpu::BindGroup binding;
 };
@@ -247,6 +249,7 @@ class WebGpuContext final : public Context
     wgpu::Device device_;
     wgpu::Surface surface_;
     wgpu::TextureFormat format_ = wgpu::TextureFormat::Undefined;
+    wgpu::TextureView msaa_color_;
     wgpu::TextureView stencil_;
     wgpu::Texture frame_texture_;
     wgpu::BindGroupLayout textures_;
@@ -391,6 +394,7 @@ void WebGpuContext::create_pipelines(TargetAlphaMode alpha)
         pipeline.vertex.buffers = &instance_layout;
         pipeline.fragment = &fragment;
         pipeline.depthStencil = &stencil;
+        pipeline.multisample.count = msaa_sample_count;
         pipelines[static_cast<std::size_t>(kind)] = device_.CreateRenderPipeline(&pipeline);
     };
     const auto create_set = [&](Pipelines &pipelines, wgpu::TextureFormat format,
@@ -427,9 +431,18 @@ void WebGpuContext::resize_context(int width, int height)
         return;
     if (layer_count_ != 0 || (frame_texture_ && !layer_targets_.empty()))
         throw std::logic_error("Cannot resize with a recorded or open layer frame");
+    wgpu::TextureDescriptor msaa_color_desc{};
+    msaa_color_desc.format = format_;
+    msaa_color_desc.size = {static_cast<std::uint32_t>(width), static_cast<std::uint32_t>(height),
+                            1};
+    msaa_color_desc.sampleCount = msaa_sample_count;
+    msaa_color_desc.usage = wgpu::TextureUsage::RenderAttachment;
+    auto msaa_color_view = device_.CreateTexture(&msaa_color_desc).CreateView();
+
     wgpu::TextureDescriptor stencil{};
     stencil.format = stencil_format;
-    stencil.size = {static_cast<std::uint32_t>(width), static_cast<std::uint32_t>(height), 1};
+    stencil.size = msaa_color_desc.size;
+    stencil.sampleCount = msaa_sample_count;
     stencil.usage = wgpu::TextureUsage::RenderAttachment;
     auto view = device_.CreateTexture(&stencil).CreateView();
     if (emscripten_set_canvas_element_size(selector_.c_str(), width, height) !=
@@ -443,6 +456,7 @@ void WebGpuContext::resize_context(int width, int height)
     configuration.height = stencil.size.height;
     configuration.alphaMode = wgpu::CompositeAlphaMode::Premultiplied;
     surface_.Configure(&configuration);
+    msaa_color_ = std::move(msaa_color_view);
     stencil_ = std::move(view);
     frame_texture_ = nullptr;
     layer_targets_.clear();
@@ -504,9 +518,11 @@ void WebGpuContext::encode_pass(const wgpu::CommandEncoder &encoder,
     const auto *layer = canvas_target ? nullptr : &layer_targets_[segment.depth - 1];
     const auto &pipelines = canvas_target ? canvas_pipelines_ : layer_pipelines_;
     wgpu::RenderPassColorAttachment color_attachment{};
-    color_attachment.view = canvas_target ? canvas : layer->color;
+    color_attachment.view = canvas_target ? msaa_color_ : layer->msaa_color;
+    color_attachment.resolveTarget = canvas_target ? canvas : layer->color;
     color_attachment.loadOp = segment.clear ? wgpu::LoadOp::Clear : wgpu::LoadOp::Load;
-    color_attachment.storeOp = wgpu::StoreOp::Store;
+    color_attachment.storeOp =
+        passes_.empty() ? wgpu::StoreOp::Discard : wgpu::StoreOp::Store;
     color_attachment.clearValue = {0, 0, 0, 0};
     if (canvas_target && segment.clear)
     {
@@ -815,8 +831,10 @@ void WebGpuContext::prepare_layer_targets()
         descriptor.usage =
             wgpu::TextureUsage::RenderAttachment | wgpu::TextureUsage::TextureBinding;
         auto color = device_.CreateTexture(&descriptor).CreateView();
-        descriptor.format = stencil_format;
+        descriptor.sampleCount = msaa_sample_count;
         descriptor.usage = wgpu::TextureUsage::RenderAttachment;
+        auto msaa_color = device_.CreateTexture(&descriptor).CreateView();
+        descriptor.format = stencil_format;
         auto stencil = device_.CreateTexture(&descriptor).CreateView();
 
         wgpu::BindGroupEntry entries[2]{};
@@ -827,8 +845,8 @@ void WebGpuContext::prepare_layer_targets()
         bind_group.layout = textures_;
         bind_group.entryCount = 2;
         bind_group.entries = entries;
-        layer_targets_.push_back(
-            {std::move(color), std::move(stencil), device_.CreateBindGroup(&bind_group)});
+        layer_targets_.push_back({std::move(color), std::move(msaa_color), std::move(stencil),
+                                  device_.CreateBindGroup(&bind_group)});
     }
 }
 

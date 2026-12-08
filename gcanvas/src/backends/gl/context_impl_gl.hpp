@@ -163,7 +163,8 @@ namespace GCANVAS_GL_PROFILE_NAMESPACE
         static constexpr std::size_t layer_depth_limit = 16U;
         struct layer_target
         {
-            GLuint framebuffer = 0, texture = 0, stencil = 0;
+            GLuint framebuffer = 0, texture = 0;
+            GLuint msaa_framebuffer = 0, msaa_color = 0, msaa_stencil = 0;
         };
         std::array<layer_target, layer_depth_limit> layer_targets_{};
         std::size_t layer_target_count_ = 0;
