@@ -1,5 +1,7 @@
 #pragma once
 
+#include "tinytest.hpp"
+
 #include <gcanvas/context.hpp>
 
 #include <array>
@@ -17,7 +19,7 @@ namespace gcanvas::test
     inline void verify_r8_coverage_pixels(Context& canvas)
     {
         if (canvas.metrics().width < 32 || canvas.metrics().height < 32)
-            throw std::runtime_error("R8 coverage test requires a 32x32 canvas");
+            check(false, "%s", (std::string("R8 coverage test requires a 32x32 canvas")).c_str());
 
         const ImageConfig coverage_config{false, NEAREST, ImageChannelMapping::CoverageR8};
         const std::array<std::uint8_t, 4> rgba{255, 255, 255, 255};
@@ -31,7 +33,7 @@ namespace gcanvas::test
             rejected = true;
         }
         if (!rejected)
-            throw std::runtime_error("R8 coverage accepted a multichannel image");
+            check(false, "%s", (std::string("R8 coverage accepted a multichannel image")).c_str());
 
         const std::array<std::uint8_t, 10> source{
             19, 0, 128, 255, 43,
@@ -44,7 +46,7 @@ namespace gcanvas::test
                                            ImageConfig{false, NEAREST});
         if (mask.get_channels() != 1 || mask.pixels() !=
             std::vector<std::uint8_t>(source.begin(), source.end()))
-            throw std::runtime_error("R8 coverage changed retained source storage");
+            check(false, "%s", (std::string("R8 coverage changed retained source storage")).c_str());
 
         using RGB = std::array<int, 3>;
         const auto expected_ink = [](int coverage) -> RGB {
@@ -65,7 +67,7 @@ namespace gcanvas::test
             const int y = canvas.backend() == Backend::Vulkan ? top_y : height - 1 - top_y;
             if (pixels.size() != static_cast<std::size_t>(width) * height * 4U ||
                 x < 0 || x >= width || y < 0 || y >= height)
-                throw std::runtime_error("R8 coverage readback extent mismatch");
+                check(false, "%s", (std::string("R8 coverage readback extent mismatch")).c_str());
             const std::size_t offset = (static_cast<std::size_t>(y) * width + x) * 4U;
             // Only RGB is compared: the ordinary canvas's framebuffer-alpha
             // policy is independently qualified and is not changed here.
@@ -73,10 +75,10 @@ namespace gcanvas::test
             {
                 const int actual = pixels[offset + channel];
                 if (std::abs(actual - expected[channel]) > 8)
-                    throw std::runtime_error("R8 coverage pixel (" + std::to_string(logical_x) +
+                    check(false, "%s", (std::string("R8 coverage pixel (" + std::to_string(logical_x) +
                         "," + std::to_string(logical_y) + ") channel " +
                         std::to_string(channel) + ": actual=" + std::to_string(actual) +
-                        " expected=" + std::to_string(expected[channel]));
+                        " expected=" + std::to_string(expected[channel]))).c_str());
             }
         };
         const auto frame = [&](bool clipped) {
@@ -104,7 +106,7 @@ namespace gcanvas::test
 
         mask.update_data(changed.data(), changed.size());
         if (mask.pixels() != std::vector<std::uint8_t>(changed.begin(), changed.end()))
-            throw std::runtime_error("R8 coverage update changed retained byte extent");
+            check(false, "%s", (std::string("R8 coverage update changed retained byte extent")).c_str());
         pixels = frame(true);
         for (int row = 0; row < 2; ++row)
             for (int col = 0; col < 3; ++col)

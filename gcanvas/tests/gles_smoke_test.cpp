@@ -13,6 +13,7 @@
 #include <memory>
 #include <stdexcept>
 #include <vector>
+#include "tinytest.hpp"
 
 namespace
 {
@@ -30,21 +31,21 @@ namespace
     {
         auto& host = *static_cast<HostState*>(user_data);
         if (eglMakeCurrent(host.display, host.surface, host.surface, host.context) != EGL_TRUE)
-            throw std::runtime_error("eglMakeCurrent failed");
+            check(false, "%s", (std::string("eglMakeCurrent failed")).c_str());
     }
 
     void swap_buffers(void* user_data)
     {
         auto& host = *static_cast<HostState*>(user_data);
         if (eglSwapBuffers(host.display, host.surface) != EGL_TRUE)
-            throw std::runtime_error("eglSwapBuffers failed");
+            check(false, "%s", (std::string("eglSwapBuffers failed")).c_str());
     }
 
     void set_swap_interval(void* user_data, int interval)
     {
         auto& host = *static_cast<HostState*>(user_data);
         if (eglSwapInterval(host.display, interval) != EGL_TRUE)
-            throw std::runtime_error("eglSwapInterval failed");
+            check(false, "%s", (std::string("eglSwapInterval failed")).c_str());
     }
 
     void framebuffer_size(void*, int* out_width, int* out_height)
@@ -67,14 +68,15 @@ namespace
     }
 }
 
-int main()
-{
+suite("gcanvas gles smoke") {
+    it("renders through OpenGL ES") {
+
     HostState host{};
     host.display = eglGetDisplay(EGL_DEFAULT_DISPLAY);
     if (host.display == EGL_NO_DISPLAY)
     {
         std::cerr << "eglGetDisplay failed\n";
-        return 1;
+check(false, "unsatisfied scenario guard");
     }
 
     EGLint major = 0;
@@ -83,13 +85,13 @@ int main()
     {
         std::cerr << "eglInitialize failed\n";
         destroy_egl(host);
-        return 2;
+check(false, "unsatisfied scenario guard");
     }
     if (eglBindAPI(EGL_OPENGL_ES_API) != EGL_TRUE)
     {
         std::cerr << "eglBindAPI failed\n";
         destroy_egl(host);
-        return 3;
+check(false, "unsatisfied scenario guard");
     }
 
 #if defined(EGL_OPENGL_ES3_BIT)
@@ -116,7 +118,7 @@ int main()
     {
         std::cerr << "no GLES3 RGBA8/stencil8 EGL config\n";
         destroy_egl(host);
-        return 4;
+check(false, "unsatisfied scenario guard");
     }
 
     const EGLint pbuffer_attributes[] = {
@@ -129,7 +131,7 @@ int main()
     {
         std::cerr << "eglCreatePbufferSurface failed\n";
         destroy_egl(host);
-        return 5;
+check(false, "unsatisfied scenario guard");
     }
 
     const EGLint context_attributes[] = {
@@ -142,7 +144,7 @@ int main()
     {
         std::cerr << "eglCreateContext GLES3 failed\n";
         destroy_egl(host);
-        return 6;
+check(false, "unsatisfied scenario guard");
     }
 
     try
@@ -168,7 +170,7 @@ int main()
         std::unique_ptr<gcanvas::Context> canvas =
             gcanvas::opengles::create_context(create_info);
         if (!canvas || canvas->backend() != gcanvas::Backend::OpenGLES)
-            throw std::runtime_error("OpenGLES backend identity mismatch");
+            check(false, "%s", (std::string("OpenGLES backend identity mismatch")).c_str());
 
         canvas->set_vsync(false);
         canvas->set_clear_color(gcanvas::color(0, 0, 0, 255));
@@ -183,7 +185,7 @@ int main()
         if (pixels.size() != static_cast<std::size_t>(width * height * 4) ||
             pixels[center] < 200U || pixels[center + 1U] > 32U ||
             pixels[center + 2U] > 32U || pixels[center + 3U] < 200U)
-            throw std::runtime_error("OpenGLES pixel readback mismatch");
+            check(false, "%s", (std::string("OpenGLES pixel readback mismatch")).c_str());
 
         canvas->present_frame();
 #if defined(GCANVAS_ENABLE_SHADER_RUNTIME)
@@ -223,9 +225,9 @@ int main()
     {
         std::cerr << error.what() << '\n';
         destroy_egl(host);
-        return 7;
+check(false, "unsatisfied scenario guard");
     }
 
     destroy_egl(host);
-    return 0;
+    }
 }

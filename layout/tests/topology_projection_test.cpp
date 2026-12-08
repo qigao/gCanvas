@@ -1,13 +1,12 @@
 #include "graphlayout/topology_projection.h"
+#include "tinytest.hpp"
 
 #include <cmath>
 #include <cstdlib>
-#include <iostream>
 #include <stdexcept>
 
 using namespace graphlayout;
 namespace {
-void check(bool yes,const char* msg) { if(!yes)throw std::runtime_error(msg); }
 struct Fixture {Graph graph;Layout baseline;std::vector<RouteRequest> ports;Routes routes;};
 Fixture fixture(){
     Fixture f;
@@ -19,8 +18,9 @@ Fixture fixture(){
     return f;
 }
 }
-int main(){
-    try{
+suite("graphlayout topology projection") {
+    it("projects moves across topology edits") {
+
         {
             constexpr double displacement=0x1p38;
             Fixture f;
@@ -36,7 +36,7 @@ int main(){
             Layout moved;Routes paths;TopologyProjectionReport report;
             const auto status=project_topology_with_edits(f.graph,f.baseline,f.ports,f.routes,
                 f.baseline,{}, {insert},moved,paths,options,&report);
-            if(!status)throw std::runtime_error("large legal split in projection: "+status.message);
+            if(!status)check(false, "%s", (std::string("large legal split in projection: "+status.message)).c_str());
             check(report.edits.inserted_bends==1 && report.topology.accepted_fraction==1 &&
                   paths.edges[0].points.size()==5,"event-local margin accepts a complete projected split");
             TopologySignature signature;
@@ -133,7 +133,7 @@ int main(){
             Layout moved;Routes paths;TopologyProjectionReport report;
             const auto status=project_topology_with_edits(graph,baseline,{}, {},
                 desired,constraints,{},moved,paths,{},&report);
-            if(!status)throw std::runtime_error("small exact pin after large displacement: "+status.message);
+            if(!status)check(false, "%s", (std::string("small exact pin after large displacement: "+status.message)).c_str());
             check(moved.nodes[0].x==1e-9 && moved.nodes[0].y==-1e-9,
                   "full topology displacement preserves small projected hard pins exactly");
             check(report.topology.accepted_fraction==1,"large pinned displacement is fully attained");
@@ -158,7 +158,7 @@ int main(){
             Layout moved;Routes paths;TopologyProjectionReport report;
             auto status=project_topology_with_edits(f.graph,f.baseline,f.ports,f.routes,
                                                      desired,c,{},moved,paths,{},&report);
-            if(!status)throw std::runtime_error("projected move failed: "+status.message);
+            if(!status)check(false, "%s", (std::string("projected move failed: "+status.message)).c_str());
             check(moved.nodes[0].x==0 && moved.nodes[0].y==0,"hard pin exact");
             check(moved.nodes[1].x==140,"projected node reaches target");
             check(paths.edges[0].points.front().x==10 &&
@@ -177,7 +177,7 @@ int main(){
             Layout moved;Routes routed;TopologyProjectionReport report;
             auto status=project_topology_with_edits(f.graph,f.baseline,f.ports,f.routes,
                                                      desired,c,{insert},moved,routed,{},&report);
-            if(!status)throw std::runtime_error("composed edit + projection: "+status.message);
+            if(!status)check(false, "%s", (std::string("composed edit + projection: "+status.message)).c_str());
             check(routed.edges[0].points.size()==3 &&
                   routed.edges[0].points[1].y<5,"bend retained during VPSC projected move");
             check(report.edits.inserted_bends==1,"route edit applied before topology motion");
@@ -217,9 +217,5 @@ int main(){
                   "VPSC resource limits remain effective in topology composition");
             check(moved.nodes.empty() && paths.edges.empty(),"capacity failure atomic");
         }
-        std::cout<<"topology/VPSC integration: all checks passed\n";
-        return EXIT_SUCCESS;
-    }catch(const std::exception& ex){
-        std::cerr<<"topology/VPSC integration: "<<ex.what()<<'\n';return EXIT_FAILURE;
     }
 }

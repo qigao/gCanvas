@@ -12,12 +12,7 @@
         {
           "id": "llvm-mingw-x64",
           "vcpkgTriplet": "qigao-x64-windows-llvm-mingw",
-          "vcpkgRoot": "${envPath:GCANVAS_VCPKG_INSTALLED_DIR}"
-        },
-        {
-          "id": "llvm-mingw-shader-x64",
-          "vcpkgTriplet": "qigao-x64-windows-llvm-mingw",
-          "vcpkgRoot": "${envPath:GCANVAS_VCPKG_INSTALLED_DIR}"
+          "vcpkgRoot": "${envPath:GCANVAS_VCPKG_MINGW_INSTALLED_DIR}"
         }
       ]
     },
@@ -27,7 +22,7 @@
       "toolchains": [{
         "id": "llvm-mingw-arm64",
         "vcpkgTriplet": "qigao-arm64-windows-llvm-mingw",
-        "vcpkgRoot": "${envPath:GCANVAS_VCPKG_INSTALLED_DIR}"
+        "vcpkgRoot": "${envPath:GCANVAS_VCPKG_MINGW_ARM64_INSTALLED_DIR}"
       }]
     },
     "linux-x64": {
@@ -125,19 +120,6 @@
       "cxx": "${envPath:ANDROID_NDK_TOOLCHAIN_DIR}/bin/clang++${host:exe}",
       "ar": "${envPath:ANDROID_NDK_TOOLCHAIN_DIR}/bin/llvm-ar${host:exe}",
       "ld": "${envPath:ANDROID_NDK_TOOLCHAIN_DIR}/bin/clang++${host:exe}"
-    },
-    "llvm-mingw-shader-x64": {
-      "driver": "llvm-mingw",
-      "hostOs": "windows",
-      "triple": "x86_64-w64-mingw32",
-      "cc": "${envPath:LLVM_MINGW_ROOT}/bin/x86_64-w64-mingw32-clang.exe",
-      "cxx": "${envPath:LLVM_MINGW_ROOT}/bin/x86_64-w64-mingw32-clang++.exe",
-      "ar": "${envPath:LLVM_MINGW_ROOT}/bin/llvm-ar.exe",
-      "ld": "${envPath:LLVM_MINGW_ROOT}/bin/x86_64-w64-mingw32-clang++.exe",
-      "runtimeBins": [
-        "build/shader-sdk/salts-base-0.1.14/bin/libc++.dll",
-        "build/shader-sdk/salts-base-0.1.14/bin/libunwind.dll"
-      ]
     }
   }
 }

@@ -514,18 +514,24 @@ namespace GCANVAS_GL_PROFILE_NAMESPACE
             return;
         }
 
+        _font->ensure_glyphs(text);
+        static_cast<FontImplGl*>(_font)->sync_atlas();
+
         auto* img = static_cast<ImageImplGl*>(&_font->get_image());
         const int sampler_index = frame_sampler(*img);
+        const float msdf_px_range = _font->msdf_px_range();
         detail::visit_glyph_placements(
             _font->get_characters(), _font->get_line_height(), _font_size, x, y, text,
             [&](const character& ch, float xpos, float ypos, float width, float height)
         {
             const ImageQuad quad = make_image_quad(xpos, ypos, width, height, transform);
 
+            const float uv_w = ch.atlas_size.get_x() > 0.0f ? ch.atlas_size.get_x() : ch.size.get_x();
+            const float uv_h = ch.atlas_size.get_y() > 0.0f ? ch.atlas_size.get_y() : ch.size.get_y();
             float originx = ch.origin.get_x() / img->get_width();
             float originy = ch.origin.get_y() / img->get_height();
-            float cropx = originx + ch.size.get_x() / img->get_width();
-            float cropy = originy + ch.size.get_y() / img->get_height();
+            float cropx = originx + uv_w / img->get_width();
+            float cropy = originy + uv_h / img->get_height();
             const vec2 uv_minimum(originx, originy);
             const vec2 uv_maximum(cropx, cropy);
             vec2 inset_delta{};
@@ -564,9 +570,9 @@ namespace GCANVAS_GL_PROFILE_NAMESPACE
                 {uv_minimum, uv_maximum},                     // uvs
                 {inset_delta.get_x(), inset_delta.get_y(), 0, 0}, // inset sample
                 0,                                            // shadow_size
-                {0, 0, inset_sample_offset != nullptr ? 3.0f
-                                                      : (morphology_radius > 0.0f ? 4.0f : 0.0f)},
-                //{(float)!(_font->is_color_font()), 0, 0},          // is_msdf
+                {ch.has_color ? 0.0f : msdf_px_range, 0.0f,
+                 inset_sample_offset != nullptr ? 3.0f
+                                                : (morphology_radius > 0.0f ? 4.0f : 0.0f)},
             });
             impl->queue_color_call();
         });
@@ -1433,6 +1439,9 @@ namespace GCANVAS_GL_PROFILE_NAMESPACE
         // target RGB becomes associated through blending; alpha uses source-over.
         // Reapply the mode even on an ordinary canvas after a borrowed capture.
         glEnable(GL_BLEND);
+#if defined(GCANVAS_GL_DESKTOP) && defined(GL_MULTISAMPLE)
+        glEnable(GL_MULTISAMPLE);
+#endif
         glBlendEquationSeparate(GL_FUNC_ADD, GL_FUNC_ADD);
         glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE,
                             capture ? GL_ONE_MINUS_SRC_ALPHA : GL_ONE);
@@ -2688,6 +2697,9 @@ void main() {
         glBindBufferBase(GL_UNIFORM_BUFFER, 0, static_cast<GLuint>(block));
         glBindBuffer(GL_UNIFORM_BUFFER, static_cast<GLuint>(uniform));
         glEnable(GL_BLEND);
+#if defined(GCANVAS_GL_DESKTOP) && defined(GL_MULTISAMPLE)
+        glEnable(GL_MULTISAMPLE);
+#endif
         // LAYER_END restores parent target, scissor/stencil, program and blend.
     }
 #endif
@@ -2890,6 +2902,9 @@ void main() {
 
         //glViewport(0, 0, _width, _height);
         glEnable(GL_BLEND);
+#if defined(GCANVAS_GL_DESKTOP) && defined(GL_MULTISAMPLE)
+        glEnable(GL_MULTISAMPLE);
+#endif
         glDisable(GL_DEPTH_TEST);
         GLint framebuffer = 0;
         glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &framebuffer);

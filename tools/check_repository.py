@@ -58,10 +58,12 @@ def check(root):
     layout = dict(module_targets(root / "layout/module.json"))
     compiler = dict(module_targets(root / "tools/gcanvas-shaderc/module.json"))
     for name, target in layout.items():
+        test = target.get("test")
         outside = set(dependencies(target)) - layout.keys()
+        if test and target.get("testOnly", True):
+            outside.discard("tinytest")
         if outside:
             yield f"GraphLayout target {name} depends on {', '.join(sorted(outside))}"
-        test = target.get("test")
         if test and "layout" not in test.get("labels", []):
             yield f"GraphLayout test {name} is missing the layout label"
 

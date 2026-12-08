@@ -14,8 +14,9 @@ jobs:
           persist-credentials: false
       - run: python -B tools/check_repository.py
       - run: python -B -m unittest discover -s gcanvas/sdk/tests
+      - uses: qigao/salts-base/.github/actions/setup-slate@f5645fe2c062ca175c140d9e39bf1bb67059e4e0
+        with:
+          version: '0.1.27'
+          rid: linux-x64
       - name: Verify measured named-port geometry
-        run: |
-          c++ -std=c++17 -O2 -Ilayout/include layout/src/port_bindings.cpp \
-            layout/tests/port_bindings_test.cpp -o "$RUNNER_TEMP/port_bindings_test"
-          "$RUNNER_TEMP/port_bindings_test"
+        run: slate test --preset layout --target graphlayout_port_bindings_tests

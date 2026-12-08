@@ -41,7 +41,11 @@ def load_asset(directory):
 
 def text_literal(name, value):
     require(")GCANVAS_ASSET\"" not in value, "asset contains the C++ raw-string delimiter")
-    return f'static constexpr char {name}[] = R"GCANVAS_ASSET({value})GCANVAS_ASSET";\n'
+    # MSVC limits each literal token. Adjacent tokens preserve the exact bytes.
+    chunks = ([value] if len(value.encode("utf-8")) <= 16000 else
+              [value[i:i + 4000] for i in range(0, len(value), 4000)])
+    literals = "\n".join(f'R"GCANVAS_ASSET({chunk})GCANVAS_ASSET"' for chunk in chunks)
+    return f"static constexpr char {name}[] = {literals};\n"
 
 
 def bytes_literal(name, value):
@@ -51,10 +55,11 @@ def bytes_literal(name, value):
 
 
 def embedded_manifest(contents, name):
-    match = re.search(r"static constexpr char " + name +
-                      r'\[\] = R"GCANVAS_ASSET\((.*?)\)GCANVAS_ASSET";', contents, re.S)
+    literal = r'R"GCANVAS_ASSET\((.*?)\)GCANVAS_ASSET"'
+    match = re.search(r"static constexpr char " + re.escape(name) +
+                      r'\[\] = (R"GCANVAS_ASSET\(.*?\)GCANVAS_ASSET");', contents, re.S)
     require(match is not None, f"missing embedded manifest: {name}")
-    return json.loads(match.group(1))
+    return json.loads("".join(re.findall(literal, match.group(1), re.S)))
 
 
 def verified_embedded_manifest(existing, name, manifest):

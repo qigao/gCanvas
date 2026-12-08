@@ -1068,15 +1068,34 @@ void WebGpuContext::text_quads(float x, float y, const std::u32string &text,
 {
     validate_transform(transform);
     auto &font = _font ? *_font : get_default_font();
+    font.ensure_glyphs(text);
     auto &atlas = static_cast<WebGpuImage &>(font.get_image());
+    if (font.has_dirty_atlas())
+    {
+        font.sync_atlas_image_pixels();
+        atlas.upload();
+        font.clear_dirty_atlas();
+    }
+    const float msdf_px_range = font.msdf_px_range();
     detail::visit_glyph_placements(
         font.get_characters(), font.get_line_height(), _font_size, x, y, text,
         [&](const character &glyph, float left, float top, float width, float height) {
-            const auto uv = source_uv(atlas, glyph.origin.get_x(), glyph.origin.get_y(),
-                                      glyph.size.get_x(), glyph.size.get_y());
+            const float uv_w =
+                glyph.atlas_size.get_x() > 0.0f ? glyph.atlas_size.get_x() : glyph.size.get_x();
+            const float uv_h =
+                glyph.atlas_size.get_y() > 0.0f ? glyph.atlas_size.get_y() : glyph.size.get_y();
+            const auto uv = source_uv(atlas, glyph.origin.get_x(), glyph.origin.get_y(), uv_w, uv_h);
             auto quad =
                 make_quad(make_image_quad(left, top, width, height, transform), _fill_color, uv);
-            quad.effect[0] = !mask && glyph.has_color ? 1.0f : 2.0f;
+            if (!glyph.has_color && msdf_px_range > 0.0f)
+            {
+                quad.effect[0] = 3.0f;
+                quad.effect[1] = msdf_px_range;
+            }
+            else
+            {
+                quad.effect[0] = !mask && glyph.has_color ? 1.0f : 2.0f;
+            }
             paint(quad, &atlas);
         });
 }

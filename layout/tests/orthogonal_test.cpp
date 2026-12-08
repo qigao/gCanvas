@@ -1,26 +1,22 @@
 #include "graphlayout/orthogonal.h"
+#include "tinytest.hpp"
 #include "graphlayout/layered.h"
 
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
-#include <iostream>
 #include <stdexcept>
 #include <vector>
 
 using namespace graphlayout;
 
 namespace {
-void check(bool ok, const char* msg) {
-    if (!ok) throw std::runtime_error(msg);
-}
 
 void check_valid(const Layout& layout, const std::vector<RouteRequest>& req,
                  const Routes& routes, const RouteOptions& options = {}) {
     const auto result = validate_orthogonal_routes(layout, req, routes, options);
     if (!result) {
-        std::cerr << "route[" << result.route_index << "]: " << result.message << '\n';
-        throw std::runtime_error("geometric postcondition failed");
+        check(false, "%s", (std::string("geometric postcondition failed")).c_str());
     }
 }
 
@@ -47,8 +43,9 @@ bool equal(const Routes& a, const Routes& b) {
 }
 }
 
-int main() {
-    try {
+suite("graphlayout orthogonal routing") {
+    it("keeps every routed edge geometrically valid") {
+
         {
             Routes result;
             check(static_cast<bool>(route_orthogonal({}, {}, result)), "empty route batch success");
@@ -59,7 +56,6 @@ int main() {
             std::vector<RouteRequest> requests{{{0}, {1}}};
             Routes route;
             auto status = route_orthogonal(layout, requests, route);
-            if (!status) std::cerr << status.message << '\n';
             check(static_cast<bool>(status), "direct east-west route");
             check_valid(layout, requests, route);
             check(route.edges[0].points.size() == 2, "direct route collapses to two anchors");
@@ -71,7 +67,6 @@ int main() {
             std::vector<RouteRequest> requests{{{0, Side::East}, {2, Side::West}}};
             Routes route, repeat;
             auto status = route_orthogonal(layout, requests, route);
-            if (!status) std::cerr << status.message << '\n';
             check(static_cast<bool>(status), "obstacle detour");
             check(route.edges[0].points.size() >= 4, "route must bend around obstacle");
             check_valid(layout, requests, route);
@@ -83,7 +78,6 @@ int main() {
             std::vector<RouteRequest> requests{{{0}, {0}}};
             Routes route;
             auto status = route_orthogonal(layout, requests, route);
-            if (!status) std::cerr << status.message << '\n';
             check(static_cast<bool>(status), "self loop");
             check_valid(layout, requests, route);
             check(route.edges[0].points.size() >= 4, "self loop wraps around its own node");
@@ -96,7 +90,6 @@ int main() {
                 {{2, Side::South, 1.0}, {0, Side::West, 0.0}}};
             Routes route;
             auto status = route_orthogonal(layout, requests, route);
-            if (!status) std::cerr << status.route_index << ":" << status.message << '\n';
             check(static_cast<bool>(status), "fractional directional ports");
             check_valid(layout, requests, route);
         }
@@ -147,7 +140,6 @@ int main() {
             for (const auto& e : g.edges) requests.push_back({{e.source}, {e.target}});
             Routes result;
             auto status = route_orthogonal(layout, requests, result);
-            if (!status) std::cerr << "SCC route " << status.route_index << ": " << status.message << '\n';
             check(static_cast<bool>(status), "SCC and self-loop integration");
             check_valid(layout, requests, result);
         }
@@ -166,7 +158,6 @@ int main() {
                                     {(i * 17 + 7) % l.nodes.size()}});
             Routes a, b;
             auto status = route_orthogonal(l, requests, a);
-            if (!status) std::cerr << "mesh[" << status.route_index << "]: " << status.message << '\n';
             check(static_cast<bool>(status), "dense mesh routing succeeds");
             check_valid(l, requests, a);
             check(static_cast<bool>(route_orthogonal(l, requests, b)), "repeat dense mesh");
@@ -182,10 +173,5 @@ int main() {
             check(static_cast<bool>(route_orthogonal(permuted, req_b, routes_b)), "permuted obstacle layout");
             check(equal(routes_a, routes_b), "obstacle input permutation does not change route geometry");
         }
-        std::cout << "graphlayout orthogonal routing: all checks passed\n";
-        return EXIT_SUCCESS;
-    } catch (const std::exception& ex) {
-        std::cerr << "graphlayout orthogonal routing: " << ex.what() << '\n';
-        return EXIT_FAILURE;
     }
 }

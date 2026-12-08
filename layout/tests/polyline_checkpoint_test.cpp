@@ -1,8 +1,8 @@
 #include "graphlayout/polyline.h"
+#include "tinytest.hpp"
 
 #include <cmath>
 #include <cstdlib>
-#include <iostream>
 #include <limits>
 #include <stdexcept>
 #include <string>
@@ -11,9 +11,6 @@
 using namespace graphlayout;
 
 namespace {
-void check(bool ok, const char* message) {
-    if (!ok) throw std::runtime_error(message);
-}
 bool eq(Point a, Point b) { return a.x == b.x && a.y == b.y; }
 Layout boxes(std::initializer_list<PlacedNode> input) {
     Layout result;
@@ -23,7 +20,7 @@ Layout boxes(std::initializer_list<PlacedNode> input) {
 void validate(const Layout& l, const std::vector<PolylineCheckpointRequest>& requests,
               const Routes& routes, const PolylineOptions& opt = {}) {
     const auto s = validate_polyline_checkpoint_routes(l, requests, routes, opt);
-    if (!s) throw std::runtime_error("polyline checkpoint geometry: " + s.message);
+    if (!s) check(false, "%s", (std::string("polyline checkpoint geometry: " + s.message)).c_str());
 }
 bool equal_routes(const Routes& a, const Routes& b) {
     if (a.edges.size() != b.edges.size()) return false;
@@ -41,15 +38,16 @@ std::size_t index(const Route& route, Point p) {
 }
 }
 
-int main() {
-    try {
+suite("graphlayout polyline checkpoints") {
+    it("keeps checkpointed polylines geometrically valid") {
+
         const Layout simple = boxes({{0,0,40,40}, {200,0,40,40}});
         const RouteRequest base{{0,Side::East},{1,Side::West}};
         const Point first{95,70}, second{135,90};
         std::vector<PolylineCheckpointRequest> requests{{base, {first, second}}};
         Routes routed, repeat;
         auto status = route_polyline_checkpoints(simple, requests, routed);
-        if (!status) throw std::runtime_error("ordered checkpoints: " + status.message);
+        if (!status) check(false, "%s", (std::string("ordered checkpoints: " + status.message)).c_str());
         validate(simple, requests, routed);
         check(index(routed.edges[0], first) > 1 &&
               index(routed.edges[0], first) < index(routed.edges[0], second) &&
@@ -85,7 +83,7 @@ int main() {
             }};
             Routes result;
             const auto s = route_polyline_checkpoints(blocked,req,result);
-            if (!s) throw std::runtime_error("obstacle checkpoint: " + s.message);
+            if (!s) check(false, "%s", (std::string("obstacle checkpoint: " + s.message)).c_str());
             validate(blocked,req,result);
             check(index(result.edges[0],{140,-25}) < index(result.edges[0],{140,130}),
                   "obstacle detour traverses checkpoints in order");
@@ -97,7 +95,7 @@ int main() {
             }};
             Routes out;
             const auto s = route_polyline_checkpoints(one,req,out);
-            if (!s) throw std::runtime_error("self loop checkpoint: " + s.message);
+            if (!s) check(false, "%s", (std::string("self loop checkpoint: " + s.message)).c_str());
             validate(one,req,out);
             check(index(out.edges[0],{125,80}) < out.edges[0].points.size()-2,
                   "self-loop preserves mandatory bend");
@@ -156,10 +154,5 @@ int main() {
                 check(eq(out.edges[0].points[i],reordered.edges[1].points[i]),
                       "request permutation reproduces exact path");
         }
-        std::cout << "polyline-checkpoints: all checks passed\n";
-        return EXIT_SUCCESS;
-    } catch (const std::exception& e) {
-        std::cerr << "polyline-checkpoints: " << e.what() << '\n';
-        return EXIT_FAILURE;
     }
 }

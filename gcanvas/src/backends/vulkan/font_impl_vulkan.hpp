@@ -20,6 +20,7 @@ namespace gcanvas
         bool _uploaded = false;
 
         void upload(const VkCommandPool& commandPool, const VkQueue& queue);
+        void sync_atlas(const VkCommandPool& commandPool, const VkQueue& queue);
 
     protected:
         std::unique_ptr<Image> create_atlas(int width, int height, int components,

@@ -4,7 +4,7 @@
       "kind": "executable",
       "sources": { "files": ["../../tests/backend_link_test.cpp"] },
       "private": {
-        "deps": ["gcanvas_opengl", "gcanvas_vulkan"],
+        "deps": ["tinytest", "gcanvas_opengl", "gcanvas_vulkan"],
         "defines": { "GCANVAS_TEST_OPENGL": "1", "GCANVAS_TEST_VULKAN": "1" }
       },
       "test": { "name": "sdk_backends" }
@@ -24,7 +24,7 @@
     "sdk_svg": {
       "kind": "executable",
       "sources": { "files": ["../../tests/svg_test.cpp"] },
-      "private": { "deps": ["gcanvas_svg"] },
+      "private": { "deps": ["tinytest", "gcanvas_svg"] },
       "test": { "name": "sdk_svg" }
     },
     "sdk_font_discovery": {
@@ -36,7 +36,7 @@
     "sdk_graphlayout": {
       "kind": "executable",
       "sources": { "files": ["../../../layout/tests/orthogonal_test.cpp"] },
-      "private": { "deps": ["graphlayout"] },
+      "private": { "deps": ["tinytest", "graphlayout"] },
       "test": { "name": "sdk_graphlayout" }
     }
   }

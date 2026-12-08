@@ -1,9 +1,9 @@
 #include "graphlayout/layered.h"
+#include "tinytest.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
-#include <iostream>
 #include <map>
 #include <stdexcept>
 #include <string>
@@ -12,9 +12,6 @@
 using namespace graphlayout;
 
 namespace {
-void check(bool ok, const char* text) {
-    if (!ok) throw std::runtime_error(text);
-}
 
 void check_geometry(const Graph& g, const Layout& l) {
     check(l.nodes.size() == g.nodes.size(), "node count must remain stable");
@@ -53,8 +50,9 @@ std::map<std::string, std::pair<double,double>> positions(const Graph& g, const 
 }
 }
 
-int main() {
-    try {
+suite("graphlayout layered") {
+    it("places layered nodes deterministically") {
+
         {
             Layout l;
             check(static_cast<bool>(layout_layered({}, l)), "empty graph success");
@@ -161,10 +159,5 @@ int main() {
             opts.max_nodes = 10; opts.layer_gap = -1;
             check(layout_layered(g, l, opts).error == Error::InvalidOptions, "invalid options rejected");
         }
-        std::cout << "graphlayout: all checks passed\n";
-        return EXIT_SUCCESS;
-    } catch (const std::exception& e) {
-        std::cerr << "graphlayout: " << e.what() << '\n';
-        return EXIT_FAILURE;
     }
 }

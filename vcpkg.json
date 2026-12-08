@@ -1,6 +1,6 @@
 {
   "name": "gcanvas-desktop-sdk",
-  "version-semver": "0.0.11",
+  "version-semver": "0.0.12",
   "vcpkg-configuration": {
     "default-registry": {
       "kind": "git",

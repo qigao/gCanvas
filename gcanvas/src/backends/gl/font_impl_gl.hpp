@@ -22,6 +22,7 @@ namespace GCANVAS_GL_PROFILE_NAMESPACE
         bool _uploaded = false;
 
         void upload();
+        void sync_atlas();
 
     protected:
         std::unique_ptr<Image> create_atlas(int width, int height, int components,

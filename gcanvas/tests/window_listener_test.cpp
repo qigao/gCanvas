@@ -6,44 +6,41 @@
 #include <string>
 #include <type_traits>
 #include <utility>
+#include "tinytest.hpp"
 
 static_assert(!std::is_copy_constructible_v<gcanvas::WindowListenerSubscription>);
 static_assert(!std::is_copy_assignable_v<gcanvas::WindowListenerSubscription>);
 static_assert(std::is_nothrow_move_constructible_v<gcanvas::WindowListenerSubscription>);
 static_assert(std::is_nothrow_move_assignable_v<gcanvas::WindowListenerSubscription>);
 
-int main()
-{
+suite("gcanvas window listener") {
+    it("delivers and releases window listeners") {
+
     auto listeners = std::make_shared<gcanvas::detail::WindowListenerState>();
 
     int persistent_calls = 0;
     listeners->add_resize([&](gcanvas::resize_event) { ++persistent_calls; });
     listeners->publish(gcanvas::resize_event{64, 48});
-    if (persistent_calls != 1)
-        return 1;
+    check(!(persistent_calls != 1));
 
     int scoped_calls = 0;
     {
         auto subscription =
             listeners->subscribe_resize([&](gcanvas::resize_event) { ++scoped_calls; });
-        if (!subscription.active())
-            return 2;
+        check(!(!subscription.active()));
         auto moved = std::move(subscription);
-        if (subscription.active() || !moved.active())
-            return 3;
+        check(!(subscription.active() || !moved.active()));
         listeners->publish(gcanvas::resize_event{80, 60});
     }
     listeners->publish(gcanvas::resize_event{96, 72});
-    if (scoped_calls != 1 || persistent_calls != 3)
-        return 4;
+    check(!(scoped_calls != 1 || persistent_calls != 3));
 
     int removed_later_calls = 0;
     gcanvas::WindowListenerSubscription later;
     auto earlier = listeners->subscribe_focus([&](gcanvas::focus_event) { later.reset(); });
     later = listeners->subscribe_focus([&](gcanvas::focus_event) { ++removed_later_calls; });
     listeners->publish(gcanvas::focus_event{true});
-    if (!earlier.active() || later.active() || removed_later_calls != 0)
-        return 5;
+    check(!(!earlier.active() || later.active() || removed_later_calls != 0));
 
     int self_calls = 0;
     gcanvas::WindowListenerSubscription self;
@@ -53,8 +50,7 @@ int main()
     });
     listeners->publish(gcanvas::close_event{});
     listeners->publish(gcanvas::close_event{});
-    if (self.active() || self_calls != 1)
-        return 6;
+    check(!(self.active() || self_calls != 1));
 
     int added_during_delivery_calls = 0;
     gcanvas::WindowListenerSubscription added_during_delivery;
@@ -66,11 +62,9 @@ int main()
         }
     });
     listeners->publish(gcanvas::scroll_event{0.0, 1.0});
-    if (added_during_delivery_calls != 0)
-        return 7;
+    check(!(added_during_delivery_calls != 0));
     listeners->publish(gcanvas::scroll_event{0.0, 1.0});
-    if (!adding.active() || added_during_delivery_calls != 1)
-        return 8;
+    check(!(!adding.active() || added_during_delivery_calls != 1));
 
     int reset_calls = 0;
     listeners->add_resize([&](gcanvas::resize_event) { ++reset_calls; });
@@ -93,8 +87,7 @@ int main()
     listeners->publish(gcanvas::scroll_event{});
     listeners->publish(gcanvas::focus_event{false});
     listeners->publish(gcanvas::close_event{});
-    if (reset_calls != 0 || completion.active() || earlier.active() || adding.active() || added_during_delivery.active())
-        return 9;
+    check(!(reset_calls != 0 || completion.active() || earlier.active() || adding.active() || added_during_delivery.active()));
 
     int reset_during_delivery_calls = 0;
     auto resetting = listeners->subscribe_focus([&](gcanvas::focus_event) {
@@ -105,8 +98,7 @@ int main()
         listeners->subscribe_focus([&](gcanvas::focus_event) { ++reset_during_delivery_calls; });
     listeners->publish(gcanvas::focus_event{false});
     listeners->publish(gcanvas::focus_event{true});
-    if (reset_during_delivery_calls != 1 || resetting.active() || reset_before_call.active())
-        return 10;
+    check(!(reset_during_delivery_calls != 1 || resetting.active() || reset_before_call.active()));
 
     bool rejected_empty_callback = false;
     try
@@ -117,18 +109,15 @@ int main()
     {
         rejected_empty_callback = true;
     }
-    if (!rejected_empty_callback)
-        return 11;
+    check(!(!rejected_empty_callback));
 
     gcanvas::WindowListenerSubscription orphan;
     {
         auto temporary = std::make_shared<gcanvas::detail::WindowListenerState>();
         orphan = temporary->subscribe_close([](gcanvas::close_event) {});
-        if (!orphan.active())
-            return 12;
+        check(!(!orphan.active()));
     }
-    if (orphan.active())
-        return 13;
+    check(!(orphan.active()));
     orphan.reset();
 
     gcanvas::detail::NativeCallbackErrorState callback_errors;
@@ -148,20 +137,17 @@ int main()
     {
         callback_errors.capture_current();
     }
-    if (!callback_errors.pending())
-        return 14;
+    check(!(!callback_errors.pending()));
     try
     {
         callback_errors.rethrow_pending();
-        return 15;
+check(false, "unsatisfied scenario guard");
     }
     catch (const std::runtime_error& error)
     {
-        if (std::string(error.what()) != "first native callback failure")
-            return 16;
+        check(!(std::string(error.what()) != "first native callback failure"));
     }
-    if (callback_errors.pending())
-        return 17;
+    check(!(callback_errors.pending()));
     callback_errors.rethrow_pending();
 
     std::string delivered;
@@ -172,10 +158,9 @@ int main()
         std::string payload = "\xe4\xb8\xad\xe6\x96\x87";
         listeners->publish(gcanvas::text_input_event{gcanvas::text_input_kind::Commit, 0, payload});
     }
-    if (delivered != "\xe4\xb8\xad\xe6\x96\x87") return 18;
+    check(!(delivered != "\xe4\xb8\xad\xe6\x96\x87"));
     text_subscription.reset();
     listeners->publish(gcanvas::text_input_event{gcanvas::text_input_kind::Commit, 0, "late"});
-    if (delivered != "\xe4\xb8\xad\xe6\x96\x87") return 19;
-
-    return 0;
+    check(!(delivered != "\xe4\xb8\xad\xe6\x96\x87"));
+    }
 }

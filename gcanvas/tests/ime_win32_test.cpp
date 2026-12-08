@@ -8,6 +8,7 @@
 #include <stdexcept>
 #include <string>
 #include <vector>
+#include "tinytest.hpp"
 
 namespace
 {
@@ -33,12 +34,12 @@ namespace
             cls.hInstance = GetModuleHandleW(nullptr);
             cls.lpszClassName = L"gCanvasImeNativeTest";
             if (!RegisterClassW(&cls))
-                throw std::runtime_error("RegisterClassW failed");
+                check(false, "%s", (std::string("RegisterClassW failed")).c_str());
             window_ = CreateWindowExW(0, cls.lpszClassName, L"IME native regression",
                                        WS_POPUP, 0, 0, 64, 64, nullptr, nullptr,
                                        cls.hInstance, nullptr);
             if (!window_)
-                throw std::runtime_error("CreateWindowExW failed");
+                check(false, "%s", (std::string("CreateWindowExW failed")).c_str());
         }
         ~NativeWindow()
         {
@@ -56,7 +57,7 @@ namespace
         explicit NativeImmContext(HWND window) : window_(window), context_(ImmCreateContext())
         {
             if (!context_)
-                throw std::runtime_error("ImmCreateContext failed");
+                check(false, "%s", (std::string("ImmCreateContext failed")).c_str());
             previous_ = ImmAssociateContext(window_, context_);
         }
         ~NativeImmContext()
@@ -89,12 +90,12 @@ namespace
         const auto activate = [](const wchar_t* id) {
             const HKL layout = LoadKeyboardLayoutW(id, KLF_ACTIVATE | KLF_NOTELLSHELL);
             if (!layout)
-                throw std::runtime_error("native test keyboard layout unavailable");
+                check(false, "%s", (std::string("native test keyboard layout unavailable")).c_str());
             if (GetKeyboardLayout(0) != layout &&
                 !ActivateKeyboardLayout(layout, 0))
-                throw std::runtime_error("native test keyboard layout activation failed");
+                check(false, "%s", (std::string("native test keyboard layout activation failed")).c_str());
             if (GetKeyboardLayout(0) != layout)
-                throw std::runtime_error("native test keyboard layout not active");
+                check(false, "%s", (std::string("native test keyboard layout not active")).c_str());
             return layout;
         };
         const HKL international = activate(L"00020409");
@@ -107,7 +108,7 @@ namespace
             {
                 std::fprintf(stderr, "acute seed: count=%d first=U+%04X\n", count,
                              static_cast<unsigned int>(text[0]));
-                throw std::runtime_error("native US International acute dead key missing");
+                check(false, "%s", (std::string("native US International acute dead key missing")).c_str());
             }
         };
         const auto require_acute_a = [&](const char* stage) {
@@ -118,7 +119,7 @@ namespace
                     stage, count, static_cast<unsigned int>(text[0]),
                     static_cast<unsigned int>(text[1]), static_cast<void*>(international),
                     static_cast<void*>(GetKeyboardLayout(0)));
-                throw std::runtime_error(stage);
+                check(false, "%s", (std::string(stage)).c_str());
             }
         };
 
@@ -131,16 +132,16 @@ namespace
         seed_acute();
         const auto shifted = gcanvas::detail::win32_shifted_key_name(international, 0x1e);
         if (GetKeyboardLayout(0) != international)
-            throw std::runtime_error("Shift-only query changed the active keyboard layout");
+            check(false, "%s", (std::string("Shift-only query changed the active keyboard layout")).c_str());
         require_acute_a("GUI dead key changed during Shift-only query");
         if (shifted != "A")
-            throw std::runtime_error("Shift-only query returned composed text for Shift+A");
+            check(false, "%s", (std::string("Shift-only query returned composed text for Shift+A")).c_str());
 
         seed_acute();
         const auto shifted_q = gcanvas::detail::win32_shifted_key_name(international, 0x10);
         require_acute_a("GUI dead key changed during Shift+Q query");
         if (shifted_q != "Q")
-            throw std::runtime_error("Shift-only query returned the dead key prefix for Shift+Q");
+            check(false, "%s", (std::string("Shift-only query returned the dead key prefix for Shift+Q")).c_str());
 
         const auto punctuation = gcanvas::detail::win32_shifted_key_name(international, 0x02);
         const auto dead = gcanvas::detail::win32_shifted_key_name(international, 0x28);
@@ -150,16 +151,16 @@ namespace
         {
             std::fprintf(stderr, "Shift names: punctuation='%s' dead='%s' function='%s'\n",
                          punctuation.c_str(), dead.c_str(), function.c_str());
-            throw std::runtime_error("native Shift-only punctuation/dead/function key mismatch");
+            check(false, "%s", (std::string("native Shift-only punctuation/dead/function key mismatch")).c_str());
         }
 
         const HKL us = activate(L"00000409");
         if (us == international ||
             gcanvas::detail::win32_shifted_key_name(us, 0x28) != "\"")
-            throw std::runtime_error("Shift-only query did not use the native US layout");
+            check(false, "%s", (std::string("Shift-only query did not use the native US layout")).c_str());
         if (activate(L"00020409") != international ||
             !gcanvas::detail::win32_shifted_key_name(international, 0x28).empty())
-            throw std::runtime_error("Shift-only query did not restore the international layout");
+            check(false, "%s", (std::string("Shift-only query did not restore the international layout")).c_str());
     }
 
     struct Record
@@ -171,8 +172,9 @@ namespace
     };
 }
 
-int main()
-{
+suite("gcanvas win32 ime") {
+    it("drives the Win32 input method editor") {
+
     using Kind = gcanvas::text_input_kind;
     using Attr = gcanvas::composition_attribute;
     // Exercise the actual native decoder with BMP + supplementary Unicode.
@@ -183,10 +185,10 @@ int main()
     if (clauses.size() != 2 || clauses[0].begin != 0 || clauses[0].end != 3 ||
         clauses[0].attribute != Attr::Converted || clauses[1].begin != 3 ||
         clauses[1].end != 7 || clauses[1].attribute != Attr::TargetInput)
-        return 10;
+check(false, "unsatisfied scenario guard");
     try {
         gcanvas::detail::decode_imm_clauses(preedit, {}, {0, 2, 3});
-        return 11;
+check(false, "unsatisfied scenario guard");
     } catch (const std::runtime_error&) {
         // A clause may not split a UTF-16 surrogate pair.
     }
@@ -208,30 +210,29 @@ int main()
         };
         send(WM_IME_STARTCOMPOSITION);
         const auto first = ime.active_id();
-        if (!first) return 1;
+        check(!(!first));
         ime.synchronize(first, POINT{17, 29});
         CANDIDATEFORM candidate{};
         if (!ImmGetCandidateWindow(native_context.get(), 0, &candidate) ||
             candidate.dwStyle != CFS_CANDIDATEPOS ||
             candidate.ptCurrentPos.x != 17 || candidate.ptCurrentPos.y != 29)
-            return 8;
+check(false, "unsatisfied scenario guard");
         ime.synchronize(first, POINT{35, 44});
         if (!ImmGetCandidateWindow(native_context.get(), 0, &candidate) ||
             candidate.ptCurrentPos.x != 35 || candidate.ptCurrentPos.y != 44)
-            return 9;
+check(false, "unsatisfied scenario guard");
         send(WM_IME_CHAR, 0x4e2d);
         send(WM_IME_CHAR, 0xd83d);
         send(WM_IME_CHAR, 0xde42);
         send(WM_IME_ENDCOMPOSITION);
-        if (records.size() != 4 || ordinary_chars != 0 || ime.active_id() != 0)
-            return 2;
+        check(!(records.size() != 4 || ordinary_chars != 0 || ime.active_id() != 0));
         if (records[0].kind != Kind::CompositionStart || records[0].id != first ||
             records[1].kind != Kind::Commit || records[1].id != first ||
             records[1].text != "\xe4\xb8\xad" ||
             records[2].kind != Kind::Commit || records[2].id != first ||
             records[2].text != "\xf0\x9f\x99\x82" ||
             records[3].kind != Kind::CompositionEnd || records[3].id != first)
-            return 3;
+check(false, "unsatisfied scenario guard");
 
         send(WM_IME_STARTCOMPOSITION);
         const auto second = ime.active_id();
@@ -241,15 +242,14 @@ int main()
             records[5].kind != Kind::CompositionUpdate || records[5].id != second ||
             !records[5].text.empty() || records[5].caret.has_value() ||
             records[6].kind != Kind::CompositionEnd || records[6].caret.has_value())
-            return 4;
+check(false, "unsatisfied scenario guard");
 
         send(WM_IME_CHAR, 0x6587);
         if (records.size() != 8 || records.back().kind != Kind::Commit ||
             records.back().id != 0 || records.back().text != "\xe6\x96\x87")
-            return 5;
+check(false, "unsatisfied scenario guard");
         send(WM_CHAR, 'a');
-        if (ordinary_chars != 1 || records.size() != 8)
-            return 6;
+        check(!(ordinary_chars != 1 || records.size() != 8));
     }
 
     // Native subclass retirement: the real HWND no longer dispatches to the
@@ -257,5 +257,7 @@ int main()
     SendMessageW(window.get(), WM_IME_STARTCOMPOSITION, 0, 0);
     SendMessageW(window.get(), WM_CHAR, 'b', 0);
     errors.rethrow_pending();
-    return ordinary_chars == 2 && records.size() == 8 ? 0 : 7;
+    check(ordinary_chars == 2 && records.size() == 8,
+          "ordinary characters and records survive subclass retirement");
+    }
 }

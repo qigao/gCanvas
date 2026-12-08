@@ -1,6 +1,7 @@
 {
   "env": ["GCANVAS_SDK_ROOT", "GCANVAS_SHADER_INPUT_ROOT", "LLVM_MINGW_ROOT"],
   "libraries": [
+    "../../../slates/TestDependencies.json",
     "${envPath:GCANVAS_SHADER_INPUT_ROOT}/salts-base/share/slate/salts/pkg.json",
     "${envPath:GCANVAS_SHADER_INPUT_ROOT}/cmeta/share/slate/cmeta_cmeta/pkg.json",
     "${envPath:GCANVAS_SDK_ROOT}/share/slate/gcanvas_core/pkg.json",

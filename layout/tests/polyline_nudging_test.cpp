@@ -1,8 +1,8 @@
 #include "graphlayout/polyline_nudging.h"
+#include "tinytest.hpp"
 
 #include <cmath>
 #include <cstdlib>
-#include <iostream>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -10,7 +10,6 @@
 using namespace graphlayout;
 
 namespace {
-void check(bool value,const char* msg){if(!value)throw std::runtime_error(msg);}
 Layout boxes(std::initializer_list<PlacedNode> nodes){Layout l;l.nodes=nodes;return l;}
 bool same(const Routes& a,const Routes& b){
     if(a.edges.size()!=b.edges.size())return false;
@@ -25,12 +24,13 @@ bool same(const Routes& a,const Routes& b){
 void validate(const Layout& l,const std::vector<RouteRequest>& req,const Routes& r,
               const PolylineNudgingOptions& options={}) {
     auto s=validate_polyline_routes(l,req,r,options.routing);
-    if(!s)throw std::runtime_error("polyline nudging validity: "+s.message);
+    if(!s)check(false, "%s", (std::string("polyline nudging validity: "+s.message)).c_str());
 }
 }
 
-int main(){
- try{
+suite("graphlayout polyline nudging") {
+    it("nudges polylines without breaking geometry") {
+
     {
         const Layout l=boxes({{0,0,40,40},{200,50,40,40}});
         const RouteRequest r{{0,Side::East},{1,Side::West}};
@@ -40,7 +40,7 @@ int main(){
         check(static_cast<bool>(s),"unoptimized polyline exists");
         PolylineNudgingReport report;
         s=route_polyline_nudged(l,req,opt,{},&report);
-        if(!s)throw std::runtime_error("nudging duplicated polylines: "+s.message);
+        if(!s)check(false, "%s", (std::string("nudging duplicated polylines: "+s.message)).c_str());
         validate(l,req,opt);
         check(report.initial.proper_crossings==0 && report.final.proper_crossings==0,
               "parallel edges do not gain crossings");
@@ -82,7 +82,7 @@ int main(){
         Routes optimized;
         PolylineNudgingReport report;
         auto s=route_polyline_nudged(l,req,optimized,{},&report);
-        if(!s)throw std::runtime_error("obstacle lane: "+s.message);
+        if(!s)check(false, "%s", (std::string("obstacle lane: "+s.message)).c_str());
         validate(l,req,optimized);
         check(report.final.proper_crossings<=report.initial.proper_crossings,
               "complex geometry proper crossings nonincreasing");
@@ -102,7 +102,7 @@ int main(){
               "crossing audit exists");
         check(first.proper_crossings>0,"crossing audit counts proper crossings");
         auto s=route_polyline_nudged(l,req,result);
-        if(!s)throw std::runtime_error(s.message);
+        if(!s)check(false, "%s", (std::string(s.message)).c_str());
         PolylineInteractions final;
         check(static_cast<bool>(audit_polyline_interactions(l,req,result,final)),
               "crossing final audit");
@@ -134,7 +134,5 @@ int main(){
         s=route_polyline_nudged(l,req,result,options);
         check(s.error==RouteError::InvalidOptions,"invalid waypoint options rejected");
     }
-    std::cout << "polyline-nudging: all checks passed\n";
-    return EXIT_SUCCESS;
- }catch(const std::exception& e){std::cerr << "polyline-nudging: "<<e.what()<<'\n';return EXIT_FAILURE;}
+    }
 }

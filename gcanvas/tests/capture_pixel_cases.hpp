@@ -1,6 +1,8 @@
 #ifndef GCANVAS_TEST_CAPTURE_PIXEL_CASES_HPP
 #define GCANVAS_TEST_CAPTURE_PIXEL_CASES_HPP
 
+#include "tinytest.hpp"
+
 // Include after the actual GL or GLES declarations.
 #include "gcanvas/context.hpp"
 #include <array>
@@ -68,7 +70,7 @@ struct CaptureFramebuffer
         glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT,
                                   GL_RENDERBUFFER, stencil);
         if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE)
-            throw std::runtime_error("test capture FBO incomplete");
+            check(false, "%s", (std::string("test capture FBO incomplete")).c_str());
     }
 };
 
@@ -78,14 +80,14 @@ inline void expect_capture_pixel(const std::vector<std::uint8_t>& pixels, int x,
 {
     if (pixels.size() != static_cast<std::size_t>(width) * height * 4U ||
         x < 0 || x >= width || y < 0 || y >= height)
-        throw std::runtime_error("capture pixel readback extent mismatch");
+        check(false, "%s", (std::string("capture pixel readback extent mismatch")).c_str());
     const auto offset = static_cast<std::size_t>((height - 1 - y) * width + x) * 4U;
     for (std::size_t channel = 0; channel < expected.size(); ++channel)
         if (std::abs(static_cast<int>(pixels[offset + channel]) - expected[channel]) > 2)
-            throw std::runtime_error("capture pixel mismatch at " + std::to_string(x) + "," +
+            check(false, "%s", (std::string("capture pixel mismatch at " + std::to_string(x) + "," +
                                      std::to_string(y) + " channel " + std::to_string(channel) +
                                      ": " + std::to_string(pixels[offset + channel]) + " != " +
-                                     std::to_string(expected[channel]));
+                                     std::to_string(expected[channel]))).c_str());
 }
 
 #if defined(GCANVAS_ENABLE_SHADER_RUNTIME)
@@ -95,7 +97,7 @@ inline void verify_gaussian_layer_pixels(Context& canvas)
     bool wrong_profile = false;
     try { canvas.begin_gaussian_layer(1.0f, shader::color_matrix_asset()); }
     catch (const std::invalid_argument&) { wrong_profile = true; }
-    if (!wrong_profile) throw std::runtime_error("ordinary image shader accepted as Gaussian layer");
+    if (!wrong_profile) check(false, "%s", (std::string("ordinary image shader accepted as Gaussian layer")).c_str());
 
     // The independent oracle explicitly quantizes each RGBA8 pass and
     // computes weights from sigma=1, rather than reusing shader constants.
@@ -222,7 +224,7 @@ void verify_local_effect_pixels(Factory create)
             glGetIntegerv(GL_VIEWPORT, viewport);
             if (viewport[0] != 0 || viewport[1] != 0 ||
                 viewport[2] != capture_extent || viewport[3] != capture_extent)
-                throw std::runtime_error("Local effect did not restore root viewport");
+                check(false, "%s", (std::string("Local effect did not restore root viewport")).c_str());
             return pixels;
         }, true);
     std::cout << "GL/GLES local effect-chain full-frame RGBA / halo / clip / budget PASS\n";
@@ -242,7 +244,7 @@ void verify_gaussian_budgets(Factory create)
         bool rejected = false;
         try { canvas->begin_gaussian_layer(1.0f, asset); }
         catch (const std::length_error&) { rejected = true; }
-        if (!rejected) throw std::runtime_error("Gaussian scratch/work budget not enforced");
+        if (!rejected) check(false, "%s", (std::string("Gaussian scratch/work budget not enforced")).c_str());
         // Rejection must not publish a partial scope.
         canvas->set_clear_color(color(0,0,0,0));
         canvas->begin_layer(1.0f);
@@ -326,12 +328,12 @@ inline void verify_group_pixels(Context& canvas, bool capture)
     try { canvas.begin_layer(-0.1f); }
     catch (const std::invalid_argument&) { bad_opacity = true; }
     if (!bad_opacity)
-        throw std::runtime_error("invalid layer opacity accepted");
+        check(false, "%s", (std::string("invalid layer opacity accepted")).c_str());
     bool unmatched_end = false;
     try { canvas.end_layer(); }
     catch (const std::logic_error&) { unmatched_end = true; }
     if (!unmatched_end)
-        throw std::runtime_error("unmatched layer end accepted");
+        check(false, "%s", (std::string("unmatched layer end accepted")).c_str());
 
     canvas.set_clear_color(color(0, 0, 0, 0));
     canvas.begin_layer(0.0f);
@@ -339,7 +341,7 @@ inline void verify_group_pixels(Context& canvas, bool capture)
     try { canvas.draw_frame(); }
     catch (const std::logic_error&) { unbalanced = true; }
     if (!unbalanced)
-        throw std::runtime_error("unbalanced layer scope accepted");
+        check(false, "%s", (std::string("unbalanced layer scope accepted")).c_str());
     canvas.set_fill_color(color(255, 255, 255, 255));
     canvas.fill_rect(0, 0, 32, 32);
     canvas.end_layer();
@@ -364,7 +366,7 @@ inline void verify_nested_pixels(Context& canvas)
     try { canvas.begin_layer(0.5f); }
     catch (const std::length_error&) { depth_rejected = true; }
     if (!depth_rejected)
-        throw std::runtime_error("layer depth limit not enforced");
+        check(false, "%s", (std::string("layer depth limit not enforced")).c_str());
     canvas.set_rect_mask(0, 0, 30, 14);
     canvas.set_fill_color(color(0, 0, 255, 255));
     canvas.fill_rect(12, 2, 18, 18);
@@ -462,7 +464,7 @@ void verify_layer_budgets(Factory create)
     try { canvas->begin_layer(1.0f); }
     catch (const std::length_error&) { aggregate_rejected = true; }
     if (!aggregate_rejected)
-        throw std::runtime_error("aggregate layer pixel budget not enforced");
+        check(false, "%s", (std::string("aggregate layer pixel budget not enforced")).c_str());
     canvas->set_fill_color(color(255, 0, 0, 255));
     canvas->fill_rect(2, 2, 8, 8);
     canvas->end_layer();
@@ -473,7 +475,7 @@ void verify_layer_budgets(Factory create)
     try { canvas->begin_layer(1.0f); }
     catch (const std::length_error&) { work_rejected = true; }
     if (!work_rejected)
-        throw std::runtime_error("layer work budget not enforced");
+        check(false, "%s", (std::string("layer work budget not enforced")).c_str());
     canvas->draw_frame();
     auto pixels = canvas->read_pixels();
     canvas->present_frame();
@@ -535,7 +537,7 @@ void verify_capture_pixels(Factory create)
             catch (const std::logic_error&) { rejected = true; }
             glBindFramebuffer(GL_FRAMEBUFFER, target.framebuffer);
             if (!rejected)
-                throw std::runtime_error("capture accepted a changed framebuffer");
+                check(false, "%s", (std::string("capture accepted a changed framebuffer")).c_str());
         }
         else
             verify_layer_resize(*canvas, extent);

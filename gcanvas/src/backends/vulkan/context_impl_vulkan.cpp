@@ -358,17 +358,23 @@ namespace gcanvas
             return;
         }
 
+        _font->ensure_glyphs(text);
+        static_cast<FontImplVulkan*>(_font)->sync_atlas(impl->commandPool, impl->queue);
+
         auto* img = static_cast<ImageImplVulkan*>(&_font->get_image());
+        const float msdf_px_range = _font->msdf_px_range();
         detail::visit_glyph_placements(
             _font->get_characters(), _font->get_line_height(), _font_size, x, y, text,
             [&](const character& ch, float xpos, float ypos, float width, float height)
         {
             const ImageQuad quad = make_image_quad(xpos, ypos, width, height, transform);
 
+            const float uv_w = ch.atlas_size.get_x() > 0.0f ? ch.atlas_size.get_x() : ch.size.get_x();
+            const float uv_h = ch.atlas_size.get_y() > 0.0f ? ch.atlas_size.get_y() : ch.size.get_y();
             float originx = ch.origin.get_x() / img->get_width();
             float originy = ch.origin.get_y() / img->get_height();
-            float cropx = originx + ch.size.get_x() / img->get_width();
-            float cropy = originy + ch.size.get_y() / img->get_height();
+            float cropx = originx + uv_w / img->get_width();
+            float cropy = originy + uv_h / img->get_height();
             const vec2 uv_minimum(originx, originy);
             const vec2 uv_maximum(cropx, cropy);
             vec2 inset_delta{};
@@ -407,8 +413,9 @@ namespace gcanvas
                 {uv_minimum, uv_maximum},                     // uvs
                 {inset_delta.get_x(), inset_delta.get_y(), 0, 0}, // inset sample
                 0,                                            // shadow_size
-                {0, 0, inset_sample_offset != nullptr ? 3.0f
-                                                      : (morphology_radius > 0.0f ? 4.0f : 0.0f)},
+                {ch.has_color ? 0.0f : msdf_px_range, 0.0f,
+                 inset_sample_offset != nullptr ? 3.0f
+                                                : (morphology_radius > 0.0f ? 4.0f : 0.0f)},
             });
 
         });

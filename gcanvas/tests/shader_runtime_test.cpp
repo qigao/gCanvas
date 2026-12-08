@@ -1,3 +1,7 @@
+#define TINYTEST_NO_MAIN
+#define TT_NO_CONTEXT_KEYWORD
+#include "tinytest.hpp"
+
 #include <gcanvas/shader_assets.hpp>
 #include "layer_filter_contract.hpp"
 #include "shader_builtins.hpp"
@@ -26,8 +30,8 @@ namespace model = gcanvas::shader;
 using Json = nlohmann::json;
 
 #define CHECK_RUNTIME(expression) \
-    do { if (!(expression)) throw std::runtime_error( \
-        std::string("shader runtime line ") + std::to_string(__LINE__) + ": " #expression); } while (false)
+    do { if (!(expression)) check(false, "%s", (std::string(\
+        std::string("shader runtime line ") + std::to_string(__LINE__) + ": " #expression)).c_str()); } while (false)
 
 template<typename Exception, typename Function>
 bool rejects(Function&& operation)
@@ -371,7 +375,7 @@ void check_resource_publication_and_limits()
         CHECK_RUNTIME(rejects<std::invalid_argument>([&] { CpuContext owner(model::Target::Vulkan, invalid); }));
     }
     auto overflow = limits;
-    overflow.max_material_draws = std::numeric_limits<std::size_t>::max();
+    overflow.max_material_draws = (std::numeric_limits<std::size_t>::max)();
     CHECK_RUNTIME(rejects<std::invalid_argument>([&] { CpuContext owner(model::Target::Vulkan, overflow); }));
 }
 

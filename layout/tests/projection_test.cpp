@@ -1,9 +1,9 @@
 #include "graphlayout/projection.h"
+#include "tinytest.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
-#include <iostream>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -12,12 +12,6 @@
 using namespace graphlayout;
 
 namespace {
-void check(bool ok, const char* msg) { if (!ok) throw std::runtime_error(msg); }
-void near(double actual, double expected, double tol, const char* msg) {
-    if (!std::isfinite(actual) || std::abs(actual-expected) > tol)
-        throw std::runtime_error(std::string(msg) + " got " + std::to_string(actual) +
-                                 " expected " + std::to_string(expected));
-}
 
 std::pair<Graph, Layout> graph_at(const std::vector<Node>& nodes,
                                   const std::vector<std::pair<double,double>>& xy) {
@@ -45,26 +39,27 @@ Layout projected(const Graph& g, const Layout& desired,
                  const ProjectionConstraints& cs, ProjectionReport* report=nullptr) {
     Layout l;
     const auto status = project_graph(g, desired, cs, l, {}, report);
-    if (!status) throw std::runtime_error("project_graph: " + status.message);
+    if (!status) check(false, "%s", (std::string("project_graph: " + status.message)).c_str());
     check(l.nodes.size() == desired.nodes.size(), "node identity preserved");
     for (std::size_t i = 0; i < l.nodes.size(); ++i) {
         check(l.nodes[i].rank == desired.nodes[i].rank &&
               l.nodes[i].scc == desired.nodes[i].scc,
               "rank and SCC metadata preserved");
-        near(l.nodes[i].width, desired.nodes[i].width, 0, "width stable");
-        near(l.nodes[i].height, desired.nodes[i].height, 0, "height stable");
+        check_within(l.nodes[i].width, desired.nodes[i].width, 0);
+        check_within(l.nodes[i].height, desired.nodes[i].height, 0);
     }
     return l;
 }
 }
 
-int main() {
-    try {
+suite("graphlayout projection") {
+    it("projects layouts onto their constraints") {
+
         {
             auto [g, base] = graph_at({{"a",10,10},{"b",10,10}}, {{0,0},{30,0}});
             auto l = projected(g, base, {});
-            near(l.nodes[0].x, 0, 0, "already valid layout unchanged");
-            near(l.nodes[1].x, 30, 0, "already separated layout unchanged");
+            check_within(l.nodes[0].x, 0, 0);
+            check_within(l.nodes[1].x, 30, 0);
             nonoverlap(l, 8);
         }
         {
@@ -81,9 +76,9 @@ int main() {
             ProjectionConstraints c;
             c.pins.push_back({0,0,0});
             auto l = projected(g, base, c);
-            near(l.nodes[0].x, 0, 0, "pinned x exact");
-            near(l.nodes[0].y, 0, 0, "pinned y exact");
-            near(l.nodes[2].y, 100, 0, "isolated node retains desired center");
+            check_within(l.nodes[0].x, 0, 0);
+            check_within(l.nodes[0].y, 0, 0);
+            check_within(l.nodes[2].y, 100, 0);
             nonoverlap(l, 8);
         }
         {
@@ -93,7 +88,7 @@ int main() {
             ProjectionConstraints c;
             c.alignments.push_back({ProjectionAxis::X,0,1,0});
             auto l = projected(g, base, c);
-            near(l.nodes[0].x, l.nodes[1].x, 1e-7, "center x alignment");
+            check_within(l.nodes[0].x, l.nodes[1].x, 1e-7);
             nonoverlap(l, 8);
         }
         {
@@ -107,7 +102,7 @@ int main() {
             c.alignments.push_back({ProjectionAxis::X,1,2,0});
             auto l = projected(g, base, c);
             for (std::size_t i = 1; i < 3; ++i)
-                near(l.nodes[i].x,l.nodes[0].x,1e-7,"transitive x rigidity");
+                check_within(l.nodes[i].x, l.nodes[0].x, 1e-7);
             nonoverlap(l,8);
         }
         {
@@ -120,9 +115,9 @@ int main() {
             c.alignments.push_back({ProjectionAxis::X,0,1,0});
             c.alignments.push_back({ProjectionAxis::X,1,2,0});
             auto l = projected(g, base, c);
-            near(l.nodes[0].x,0,0,"hard pin origin x");
-            near(l.nodes[0].y,0,0,"hard pin origin y");
-            near(l.nodes[2].x,0,1e-7,"propagated fixed x");
+            check_within(l.nodes[0].x, 0, 0);
+            check_within(l.nodes[0].y, 0, 0);
+            check_within(l.nodes[2].x, 0, 1e-7);
             nonoverlap(l,8);
         }
         {
@@ -133,8 +128,8 @@ int main() {
             c.alignments.push_back({ProjectionAxis::Y,0,1,0});
             c.separations.push_back({ProjectionAxis::X,0,1,12});
             auto l = projected(g, base, c);
-            near((l.nodes[1].y+l.nodes[1].height/2) -
-                 (l.nodes[0].y+l.nodes[0].height/2), 0, 1e-6, "center alignment");
+            check_within((l.nodes[1].y+l.nodes[1].height/2) -
+                 (l.nodes[0].y+l.nodes[0].height/2), 0, 1e-6);
             check(l.nodes[1].x - (l.nodes[0].x+l.nodes[0].width) >= 12-1e-6,
                   "explicit minimum rectangle gap enforced");
         }
@@ -157,8 +152,8 @@ int main() {
             ProjectionConstraints c;
             c.pins={{0,7,3}};
             auto l = projected(g,base,c);
-            near(l.nodes[0].x, 7, 0, "pinned x offset exact");
-            near(l.nodes[0].y, 3, 0, "pinned y offset exact");
+            check_within(l.nodes[0].x, 7, 0);
+            check_within(l.nodes[0].y, 3, 0);
             nonoverlap(l,8);
             c.pins={{0,0,0},{0,0,0}};
             Layout failed;
@@ -197,14 +192,9 @@ int main() {
             for (std::size_t i=0; i<ga.nodes.size(); ++i)
                 for (std::size_t j=0; j<gb.nodes.size(); ++j)
                     if (ga.nodes[i].id==gb.nodes[j].id) {
-                        near(a.nodes[i].x,b.nodes[j].x,1e-7,"permuted x");
-                        near(a.nodes[i].y,b.nodes[j].y,1e-7,"permuted y");
+                        check_within(a.nodes[i].x, b.nodes[j].x, 1e-7);
+                        check_within(a.nodes[i].y, b.nodes[j].y, 1e-7);
                     }
         }
-        std::cout << "projection: all checks passed\n";
-        return EXIT_SUCCESS;
-    } catch(const std::exception& e) {
-        std::cerr << "projection: " << e.what() << '\n';
-        return EXIT_FAILURE;
     }
 }

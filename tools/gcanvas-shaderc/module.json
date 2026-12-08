@@ -2,25 +2,38 @@
   "targets": {
     "gcanvas_shader_hash": {
       "kind": "static",
-      "when": { "config": "shader-compiler", "native": true },
+      "when": { "os": ["windows", "linux", "macos"], "config": "shader-compiler", "native": true },
       "sources": { "files": ["content_hash.cpp"] },
-      "private": { "deps": ["gcanvas_shader_sha", "gcanvas_salts_core"] },
+      "private": { "deps": ["gcanvas_shader_sha", "salts"] },
       "options": { "optimization": "speed" }
     },
     "gcanvas-shaderc": {
       "kind": "executable",
-      "when": { "config": "shader-compiler", "native": true },
+      "when": { "os": ["windows", "linux", "macos"], "config": "shader-compiler", "native": true },
       "sources": { "files": ["main.cpp", "native_schema.cpp", "spirv_backend.cpp"] },
       "private": {
         "includeDirs": ["$builddir/generated/gcanvas-shaderc"],
         "requiredIncludeDirs": ["$vcpkg/include"],
-        "deps": ["gcanvas_shader_model", "gcanvas_shader_hash", "gcanvas_shader_json"],
-        "libs": [
-          "$vcpkg/lib/libspirv-cross-glsl.a",
-          "$vcpkg/lib/libspirv-cross-core.a",
-          "$vcpkg/lib/libSPIRV-Tools.a"
-        ]
+        "deps": ["gcanvas_shader_model", "gcanvas_shader_hash", "gcanvas_shader_json"]
       },
+      "variants": [
+        {
+          "when": { "driver": ["clang", "llvm-mingw"] },
+          "private": { "libs": [
+            "$vcpkg/lib/libspirv-cross-glsl.a",
+            "$vcpkg/lib/libspirv-cross-core.a",
+            "$vcpkg/lib/libSPIRV-Tools.a"
+          ] }
+        },
+        {
+          "when": { "driver": "msvc" },
+          "private": { "libs": [
+            "$vcpkg/lib/spirv-cross-glsl.lib",
+            "$vcpkg/lib/spirv-cross-core.lib",
+            "$vcpkg/lib/SPIRV-Tools.lib"
+          ] }
+        }
+      ],
       "preTasks": [{
         "name": "record-native-toolchain",
         "program": "python",
@@ -44,7 +57,7 @@
     },
     "gcanvas_shader_assets": {
       "kind": "header_only",
-      "when": { "config": "shader-compiler", "native": true },
+      "when": { "os": ["windows", "linux", "macos"], "config": "shader-compiler", "native": true },
       "preTasks": [
         {
           "name": "compile-color-matrix",
@@ -151,7 +164,7 @@
     },
     "gcanvas_shader_compiler_test": {
       "kind": "header_only",
-      "when": { "config": "shader-compiler", "native": true },
+      "when": { "os": ["windows", "linux", "macos"], "config": "shader-compiler", "native": true },
       "testOnly": true,
       "runtimeDeps": ["gcanvas_shader_assets"],
       "test": {

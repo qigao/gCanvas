@@ -1,10 +1,10 @@
 #include "graphlayout/topology_edits.h"
+#include "tinytest.hpp"
 
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdlib>
-#include <iostream>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -16,9 +16,6 @@ constexpr const char* route_contact_message="topology surgery would pass through
 constexpr std::array cancellation_magnitudes={0x1p27,0x1p38};
 constexpr std::size_t cancellation_variants=8;
 
-void require(bool ok, const char* message) {
-    if (!ok) throw std::runtime_error(message);
-}
 struct Fixture {
     Graph graph;
     Layout layout;
@@ -164,23 +161,24 @@ void check_audited(const Fixture& f, const Routes& r) {
     TopologySignature a,b;
     const auto start=audit_topology(f.graph,f.layout,f.ports,f.paths,a);
     const auto end=audit_topology(f.graph,f.layout,f.ports,r,b);
-    require(static_cast<bool>(start) && static_cast<bool>(end),"both route geometries audited");
-    require(a.crossing_count==b.crossing_count,"crossing count preserved");
-    require(a.ordered_crossings.size()==b.ordered_crossings.size(),"edge count preserved");
+    check(static_cast<bool>(start) && static_cast<bool>(end),"both route geometries audited");
+    check(a.crossing_count==b.crossing_count,"crossing count preserved");
+    check(a.ordered_crossings.size()==b.ordered_crossings.size(),"edge count preserved");
     for(std::size_t i=0;i<a.ordered_crossings.size();++i){
-        require(a.ordered_crossings[i].size()==b.ordered_crossings[i].size(),"crossings per edge preserved");
+        check(a.ordered_crossings[i].size()==b.ordered_crossings[i].size(),"crossings per edge preserved");
         for(std::size_t j=0;j<a.ordered_crossings[i].size();++j){
-            require(a.ordered_crossings[i][j].other_edge==b.ordered_crossings[i][j].other_edge,
+            check(a.ordered_crossings[i][j].other_edge==b.ordered_crossings[i][j].other_edge,
                     "crossing partner preserved");
-            require(a.ordered_crossings[i][j].sign==b.ordered_crossings[i][j].sign,
+            check(a.ordered_crossings[i][j].sign==b.ordered_crossings[i][j].sign,
                     "crossing sign preserved");
         }
     }
 }
 }
 
-int main(){
-    try{
+suite("graphlayout topology edits") {
+    it("applies topology event surgery") {
+
         {
             constexpr std::array displacements={0x1p30,0x1p38};
             constexpr std::array scales={0.125,1.0};
@@ -201,29 +199,29 @@ int main(){
                 transform(f,edit,scale,variant);
                 TopologyEditOptions options;options.audit.coordinate_limit=1e12;
                 TopologySignature signature;
-                require(static_cast<bool>(audit_topology(intermediate.graph,intermediate.layout,intermediate.ports,
+                check(static_cast<bool>(audit_topology(intermediate.graph,intermediate.layout,intermediate.ports,
                         intermediate.paths,signature,options.audit)),
                         "the supporting-line event lies below the finite vertical route");
-                require(audit_topology(contact_frame.graph,contact_frame.layout,contact_frame.ports,
+                check(audit_topology(contact_frame.graph,contact_frame.layout,contact_frame.ports,
                         contact_frame.paths,signature,options.audit).error==TopologyError::AmbiguousTopology,
                         "the same event is a real contact when the finite vertical interval includes it");
                 Routes out;TopologyEditReport report;
                 auto unchecked=options;unchecked.audit.analytic_guards=false;
-                require(static_cast<bool>(apply_topology_edits(f.graph,f.layout,f.ports,f.paths,{edit},out,unchecked)),
+                check(static_cast<bool>(apply_topology_edits(f.graph,f.layout,f.ports,f.paths,{edit},out,unchecked)),
                         "large legal split passes independent continuation audits");
-                require(static_cast<bool>(apply_topology_edits(contact.graph,contact.layout,contact.ports,
+                check(static_cast<bool>(apply_topology_edits(contact.graph,contact.layout,contact.ports,
                         contact.paths,{contact_edit},out,unchecked)),
                         "sampled-only split misses the early real contact at the same displacement scale");
                 options.audit.max_guard_constraints=guard_constraints;
                 const auto status=apply_topology_edits(f.graph,f.layout,f.ports,f.paths,{edit},out,options,&report);
-                if(!status)throw std::runtime_error("large supporting-line extension must remain legal: "+status.message);
-                require(report.inserted_bends==1,"event-local contact classification accepts the complete legal split");
+                if(!status)check(false, "%s", (std::string("large supporting-line extension must remain legal: "+status.message)).c_str());
+                check(report.inserted_bends==1,"event-local contact classification accepts the complete legal split");
                 const auto guarded=apply_topology_edits(contact.graph,contact.layout,contact.ports,
                         contact.paths,{contact_edit},out,options,&report);
-                require(guarded.error==TopologyError::NoAdmissibleStep && guarded.message==route_contact_message &&
+                check(guarded.error==TopologyError::NoAdmissibleStep && guarded.message==route_contact_message &&
                         out.edges.empty() && report.audits==0,"event-local margins still reject true finite-segment contact");
                 options.audit.max_guard_constraints=guard_constraints-1;
-                require(apply_topology_edits(f.graph,f.layout,f.ports,f.paths,{edit},out,options,&report).error==
+                check(apply_topology_edits(f.graph,f.layout,f.ports,f.paths,{edit},out,options,&report).error==
                         TopologyError::CapacityExceeded && out.edges.empty() && report.inserted_bends==0,
                         "event-local classification retains exact guard constraints and atomic budget failure");
             }
@@ -245,15 +243,15 @@ int main(){
                 transform(f,edit,scale,variant);
                 TopologyEditOptions options;options.audit.coordinate_limit=1e12;
                 TopologySignature signature;
-                require(audit_topology(intermediate.graph,intermediate.layout,intermediate.ports,
+                check(audit_topology(intermediate.graph,intermediate.layout,intermediate.ports,
                         intermediate.paths,signature,options.audit).error==TopologyError::AmbiguousTopology,
                         "independent frame exposes contact just after insertion begins");
                 Routes out;TopologyEditReport report;
                 auto unchecked=options;unchecked.audit.analytic_guards=false;
                 const auto final_status=apply_topology_edits(f.graph,f.layout,f.ports,f.paths,{edit},out,unchecked);
-                if(!final_status)throw std::runtime_error("near-initial contact endpoints: "+final_status.message);
+                if(!final_status)check(false, "%s", (std::string("near-initial contact endpoints: "+final_status.message)).c_str());
                 const auto guarded=apply_topology_edits(f.graph,f.layout,f.ports,f.paths,{edit},out,options,&report);
-                require(guarded.error==TopologyError::NoAdmissibleStep && guarded.message==route_contact_message &&
+                check(guarded.error==TopologyError::NoAdmissibleStep && guarded.message==route_contact_message &&
                         out.edges.empty() && report.audits==0,
                         "a positive insertion event cannot become an allowed initial seed contact through root underflow");
             }
@@ -272,17 +270,17 @@ int main(){
                 transform(f,merge,scale,variant);
                 TopologyEditOptions options;options.audit.orientation_epsilon=0;options.collinear_tolerance=1e-5;
                 TopologySignature signature;
-                require(audit_topology(intermediate.graph,intermediate.layout,intermediate.ports,
+                check(audit_topology(intermediate.graph,intermediate.layout,intermediate.ports,
                         intermediate.paths,signature,options.audit).error==TopologyError::AmbiguousTopology,
                         "independent frame exposes contact just before collapse ends");
                 Routes out;TopologyEditReport report;
                 auto unchecked=options;unchecked.audit.analytic_guards=false;
                 const auto final_status=apply_topology_edits(f.graph,f.layout,f.ports,f.paths,{merge},out,unchecked);
-                if(!final_status)throw std::runtime_error("near-terminal contact endpoints: "+final_status.message);
+                if(!final_status)check(false, "%s", (std::string("near-terminal contact endpoints: "+final_status.message)).c_str());
                 for(const double backoff:{0.0,TopologyOptions{}.guard_backoff}) {
                     options.audit.guard_backoff=backoff;
                     const auto guarded=apply_topology_edits(f.graph,f.layout,f.ports,f.paths,{merge},out,options,&report);
-                    require(guarded.error==TopologyError::NoAdmissibleStep && guarded.message==route_contact_message &&
+                    check(guarded.error==TopologyError::NoAdmissibleStep && guarded.message==route_contact_message &&
                             out.edges.empty() && report.audits==0,
                             "an interior contact cannot become an allowed final seed contact through root rounding");
                 }
@@ -298,20 +296,20 @@ int main(){
                 transform(f,merge,1,variant);
                 TopologyEditOptions options;options.audit.coordinate_limit=2*n;
                 TopologySignature signature;
-                require(static_cast<bool>(audit_topology(f.graph,f.layout,f.ports,f.paths,signature,options.audit)),
+                check(static_cast<bool>(audit_topology(f.graph,f.layout,f.ports,f.paths,signature,options.audit)),
                         "cancellation fixture has valid baseline geometry");
                 Routes out;TopologyEditReport report;
                 options.collinear_tolerance=0;
-                require(apply_topology_edits(f.graph,f.layout,f.ports,f.paths,{merge},out,options,&report).error==
+                check(apply_topology_edits(f.graph,f.layout,f.ports,f.paths,{merge},out,options,&report).error==
                         TopologyError::NoAdmissibleStep && out.edges.empty() && report.audits==0,
                         "rounded product cancellation must not prune a nonzero-area bend at zero tolerance");
                 options.collinear_tolerance=TopologyEditOptions{}.collinear_tolerance;
                 options.audit.max_guard_constraints=1;
-                require(apply_topology_edits(f.graph,f.layout,f.ports,f.paths,{merge},out,options,&report).error==
+                check(apply_topology_edits(f.graph,f.layout,f.ports,f.paths,{merge},out,options,&report).error==
                         TopologyError::CapacityExceeded && out.edges.empty() && report.removed_bends==0,
                         "a cancellation-prone near-collinear collapse must consume continuous guard work");
                 options.audit.max_guard_constraints=TopologyEditOptions{}.audit.max_guard_constraints;
-                require(static_cast<bool>(apply_topology_edits(f.graph,f.layout,f.ports,f.paths,{merge},out,options)),
+                check(static_cast<bool>(apply_topology_edits(f.graph,f.layout,f.ports,f.paths,{merge},out,options)),
                         "an unobstructed cancellation-prone collapse remains admissible");
                 auto exact=cancellation_merge(n);
                 exact.layout.nodes[1]={n,n-5,10,10};
@@ -319,7 +317,7 @@ int main(){
                 auto exact_merge=merge;transform(exact,exact_merge,1,variant);
                 options.collinear_tolerance=0;options.audit.max_guard_constraints=1;
                 options.audit.max_guard_evaluations=1;
-                require(static_cast<bool>(apply_topology_edits(exact.graph,exact.layout,exact.ports,
+                check(static_cast<bool>(apply_topology_edits(exact.graph,exact.layout,exact.ports,
                         exact.paths,{exact_merge},out,options)),
                         "compensated area retains motion-free pruning of exactly collinear diagonal bends");
             }
@@ -340,14 +338,14 @@ int main(){
                 auto intermediate_edit=merge;transform(intermediate,intermediate_edit,1,variant);
                 transform(f,merge,1,variant);
                 TopologySignature signature;
-                require(audit_topology(intermediate.graph,intermediate.layout,intermediate.ports,
+                check(audit_topology(intermediate.graph,intermediate.layout,intermediate.ports,
                         intermediate.paths,signature,options.audit).error==
                         TopologyError::InvalidGeometry,"independent midpoint exposes a cancellation-scale collapse collision");
                 Routes out;TopologyEditReport report;
                 auto unchecked=options;unchecked.audit.analytic_guards=false;
-                require(static_cast<bool>(apply_topology_edits(f.graph,f.layout,f.ports,f.paths,{merge},out,unchecked)),
+                check(static_cast<bool>(apply_topology_edits(f.graph,f.layout,f.ports,f.paths,{merge},out,unchecked)),
                         "cancellation-scale collapse has admissible baseline and final geometry");
-                require(apply_topology_edits(f.graph,f.layout,f.ports,f.paths,{merge},out,options,&report).error==
+                check(apply_topology_edits(f.graph,f.layout,f.ports,f.paths,{merge},out,options,&report).error==
                         TopologyError::NoAdmissibleStep && out.edges.empty() && report.audits==0,
                         "bend-local projection must preserve a tiny collapse through a node interior");
             }
@@ -358,14 +356,14 @@ int main(){
             TopologyEditOptions options;options.collinear_tolerance=1e-5;
             auto intermediate=f.paths;intermediate.edges[0].points[1].y=5+4.1e-5;
             TopologySignature signature;
-            require(audit_topology(f.graph,f.layout,f.ports,intermediate,signature).error==
+            check(audit_topology(f.graph,f.layout,f.ports,intermediate,signature).error==
                     TopologyError::InvalidGeometry,"independent frame exposes a near-collinear bend-collapse collision");
             Routes out;TopologyEditReport report;
             auto sampled=options;sampled.audit.analytic_guards=false;
-            require(static_cast<bool>(apply_topology_edits(f.graph,f.layout,f.ports,f.paths,
+            check(static_cast<bool>(apply_topology_edits(f.graph,f.layout,f.ports,f.paths,
                     {merge},out,sampled)),"unchecked bend removal misses its swept node interior");
             check_audited(f,out);
-            require(apply_topology_edits(f.graph,f.layout,f.ports,f.paths,{merge},out,options,&report).error==
+            check(apply_topology_edits(f.graph,f.layout,f.ports,f.paths,{merge},out,options,&report).error==
                     TopologyError::NoAdmissibleStep && out.edges.empty() && report.audits==0,
                     "continuous bend-collapse guard rejects an intermediate node collision");
         }
@@ -378,7 +376,7 @@ int main(){
             for(const double scale:scales)for(std::size_t variant=0;variant<variants;++variant) {
                 auto candidate=f;auto edit=merge;transform(candidate,edit,scale,variant);
                 Routes out;
-                require(static_cast<bool>(apply_topology_edits(candidate.graph,candidate.layout,
+                check(static_cast<bool>(apply_topology_edits(candidate.graph,candidate.layout,
                         candidate.ports,candidate.paths,{edit},out,options)),
                         "the final removed collapse seed may lie at an existing proper crossing");
                 check_audited(candidate,out);
@@ -398,15 +396,15 @@ int main(){
                 constexpr double event=0.59;
                 intermediate.edges[0].points[1]={p.x+event*(seed.x-p.x),p.y+event*(seed.y-p.y)};
                 TopologySignature signature;
-                require(audit_topology(f.graph,f.layout,f.ports,intermediate,signature).error==
+                check(audit_topology(f.graph,f.layout,f.ports,intermediate,signature).error==
                         TopologyError::InvalidGeometry,"transformed independent frame exposes a bend-collapse collision");
                 TopologyEditOptions options;options.collinear_tolerance=1e-5;
                 Routes out;TopologyEditReport report;
-                require(apply_topology_edits(f.graph,f.layout,f.ports,f.paths,{merge},out,options,&report).error==
+                check(apply_topology_edits(f.graph,f.layout,f.ports,f.paths,{merge},out,options,&report).error==
                         TopologyError::NoAdmissibleStep && out.edges.empty() && report.audits==0,
                         "continuous collapse guards survive scale, axis, reflection, reversal and translation");
                 options.audit.analytic_guards=false;
-                require(static_cast<bool>(apply_topology_edits(f.graph,f.layout,f.ports,f.paths,{merge},out,options)),
+                check(static_cast<bool>(apply_topology_edits(f.graph,f.layout,f.ports,f.paths,{merge},out,options)),
                         "transformed unchecked removals miss the swept interior");
                 check_audited(f,out);
             }
@@ -422,15 +420,15 @@ int main(){
                 const auto c=f.paths.edges[1].points.front(),d=f.paths.edges[1].points.back();
                 intermediate.edges[0].points[1]={(c.x+d.x)/2,(c.y+d.y)/2};
                 TopologySignature signature;
-                require(audit_topology(f.graph,f.layout,f.ports,intermediate,signature).error==
+                check(audit_topology(f.graph,f.layout,f.ports,intermediate,signature).error==
                         TopologyError::AmbiguousTopology,"independent frame exposes an isolated collapse-route contact");
                 TopologyEditOptions options;options.collinear_tolerance=1e-5;
                 Routes out;TopologyEditReport report;
                 const auto status=apply_topology_edits(f.graph,f.layout,f.ports,f.paths,{merge},out,options,&report);
-                require(status.error==TopologyError::NoAdmissibleStep && status.message==route_contact_message &&
+                check(status.error==TopologyError::NoAdmissibleStep && status.message==route_contact_message &&
                         out.edges.empty() && report.audits==0,"continuous collapse guards reject isolated route contact");
                 options.audit.analytic_guards=false;
-                require(static_cast<bool>(apply_topology_edits(f.graph,f.layout,f.ports,f.paths,{merge},out,options)),
+                check(static_cast<bool>(apply_topology_edits(f.graph,f.layout,f.ports,f.paths,{merge},out,options)),
                         "unchecked near-collinear removal misses a transient crossing-ownership transfer");
                 check_audited(f,out);
             }
@@ -441,10 +439,10 @@ int main(){
             f.layout.nodes[2].y=5+4e-10;f.paths.edges[0].points[1].y=5+1e-9;
             TopologyEdit merge;merge.kind=TopologyEditKind::BendToStraight;merge.point_index=1;
             Routes out;
-            require(apply_topology_edits(f.graph,f.layout,f.ports,f.paths,{merge},out).error==
+            check(apply_topology_edits(f.graph,f.layout,f.ports,f.paths,{merge},out).error==
                     TopologyError::NoAdmissibleStep,"default collinearity tolerance also guards thin swept obstacles");
             TopologyEditOptions unchecked;unchecked.audit.analytic_guards=false;
-            require(static_cast<bool>(apply_topology_edits(f.graph,f.layout,f.ports,f.paths,{merge},out,unchecked)),
+            check(static_cast<bool>(apply_topology_edits(f.graph,f.layout,f.ports,f.paths,{merge},out,unchecked)),
                     "default-tolerance unchecked collapse has valid endpoint geometry");
             check_audited(f,out);
         }
@@ -455,24 +453,24 @@ int main(){
             constexpr std::size_t one_edit=6,batch_work=2*one_edit;
             limited.audit.max_guard_constraints=one_edit;limited.audit.max_guard_evaluations=one_edit;
             Routes out;TopologyEditReport report;
-            require(static_cast<bool>(apply_topology_edits(f.graph,f.layout,f.ports,f.paths,
+            check(static_cast<bool>(apply_topology_edits(f.graph,f.layout,f.ports,f.paths,
                     {merge},out,limited,&report)) && report.removed_bends==1 && report.continuation_frames==0,
                     "safe near-collinear collapse fits exact guard budgets without extra sampled frames");
             check_audited(f,out);
             limited.audit.max_guard_constraints=batch_work;limited.audit.max_guard_evaluations=batch_work;
-            require(static_cast<bool>(apply_topology_edits(f.graph,f.layout,f.ports,f.paths,
+            check(static_cast<bool>(apply_topology_edits(f.graph,f.layout,f.ports,f.paths,
                     {merge,split(0,-10)},out,limited,&report)) && report.removed_bends==1 && report.inserted_bends==1,
                     "collapse and split share the same cumulative motion budget");
             for(const bool evaluation_limit:{false,true}) {
                 limited.audit.max_guard_constraints=evaluation_limit ? batch_work : batch_work-1;
                 limited.audit.max_guard_evaluations=evaluation_limit ? batch_work-1 : batch_work;
-                require(apply_topology_edits(f.graph,f.layout,f.ports,f.paths,{merge,split(0,-10)},out,limited,&report).error==
+                check(apply_topology_edits(f.graph,f.layout,f.ports,f.paths,{merge,split(0,-10)},out,limited,&report).error==
                         TopologyError::CapacityExceeded && out.edges.empty() && report.removed_bends==0,
                         "a later split cannot reset work used by collapse and rolls back the batch");
             }
             f.paths.edges[0].points[1].y=5;
             limited.audit.max_guard_constraints=1;limited.audit.max_guard_evaluations=1;
-            require(static_cast<bool>(apply_topology_edits(f.graph,f.layout,f.ports,f.paths,{merge},out,limited)),
+            check(static_cast<bool>(apply_topology_edits(f.graph,f.layout,f.ports,f.paths,{merge},out,limited)),
                     "exact collinear pruning needs no geometric motion guard work");
         }
         {
@@ -485,7 +483,7 @@ int main(){
             for(std::size_t variant=0;variant<8;++variant) {
                 auto candidate=f;auto edit=merge;transform(candidate,edit,1,variant);
                 Routes out;
-                require(static_cast<bool>(apply_topology_edits(candidate.graph,candidate.layout,
+                check(static_cast<bool>(apply_topology_edits(candidate.graph,candidate.layout,
                         candidate.ports,candidate.paths,{edit},out,options)),"collapse preserves qualified shared graph anchors");
                 check_audited(candidate,out);
             }
@@ -494,11 +492,11 @@ int main(){
             // permanently collinear fixed anchor outside the adjacent segment.
             options.audit.max_guard_constraints=8;options.audit.max_guard_evaluations=16;
             Routes out;
-            require(static_cast<bool>(apply_topology_edits(f.graph,f.layout,f.ports,f.paths,{merge},out,options)),
+            check(static_cast<bool>(apply_topology_edits(f.graph,f.layout,f.ports,f.paths,{merge},out,options)),
                     "collapse skips both affected segments and retains its fixed adjacent segment at exact budgets");
             check_audited(f,out);
             options.audit.max_guard_evaluations=15;
-            require(apply_topology_edits(f.graph,f.layout,f.ports,f.paths,{merge},out,options).error==
+            check(apply_topology_edits(f.graph,f.layout,f.ports,f.paths,{merge},out,options).error==
                     TopologyError::CapacityExceeded && out.edges.empty(),"collapse route work has an independent cumulative evaluation limit");
         }
         {
@@ -509,14 +507,14 @@ int main(){
             auto intermediate=f.paths;
             intermediate.edges[0].points={{10,5},{56,-20},{100,5}};
             TopologySignature signature;
-            require(audit_topology(f.graph,f.layout,f.ports,intermediate,signature).error==
+            check(audit_topology(f.graph,f.layout,f.ports,intermediate,signature).error==
                     TopologyError::AmbiguousTopology,"independent frame exposes an isolated bend-route contact");
             Routes out;TopologyEditReport report;
             TopologyEditOptions sampled;sampled.audit.analytic_guards=false;
-            require(static_cast<bool>(apply_topology_edits(f.graph,f.layout,f.ports,f.paths,
+            check(static_cast<bool>(apply_topology_edits(f.graph,f.layout,f.ports,f.paths,
                     {split(40,-1000)},out,sampled,&report)),"sampled split misses isolated route contact");
             check_audited(f,out);
-            require(apply_topology_edits(f.graph,f.layout,f.ports,f.paths,
+            check(apply_topology_edits(f.graph,f.layout,f.ports,f.paths,
                     {split(40,-1000)},out,{},&report).error==TopologyError::NoAdmissibleStep &&
                     out.edges.empty() && report.audits==0,"continuous split guard rejects isolated route contact");
         }
@@ -527,21 +525,21 @@ int main(){
                 auto f=hidden_route_contact();auto edit=split(40,-1000);
                 transform(f,edit,scale,variant);
                 TopologySignature signature;
-                require(static_cast<bool>(audit_topology(f.graph,f.layout,f.ports,f.paths,signature)),
+                check(static_cast<bool>(audit_topology(f.graph,f.layout,f.ports,f.paths,signature)),
                         "transformed route-contact baseline audited");
                 const auto a=f.paths.edges[0].points.front(),b=f.paths.edges[0].points.back();
                 constexpr double event=1.0/40;
                 const Point p{(a.x+b.x)/2+event*edit.displacement.x,
                               (a.y+b.y)/2+event*edit.displacement.y};
                 auto intermediate=f.paths;intermediate.edges[0].points={a,p,b};
-                require(audit_topology(f.graph,f.layout,f.ports,intermediate,signature).error==
+                check(audit_topology(f.graph,f.layout,f.ports,intermediate,signature).error==
                         TopologyError::AmbiguousTopology,"transformed independent frame exposes route contact");
                 Routes out;TopologyEditReport report;
-                require(apply_topology_edits(f.graph,f.layout,f.ports,f.paths,{edit},out,{},&report).error==
+                check(apply_topology_edits(f.graph,f.layout,f.ports,f.paths,{edit},out,{},&report).error==
                         TopologyError::NoAdmissibleStep && out.edges.empty() && report.audits==0,
                         "continuous contact guards survive scale, axis, reflection, reversal and translation");
                 TopologyEditOptions sampled;sampled.audit.analytic_guards=false;
-                require(static_cast<bool>(apply_topology_edits(f.graph,f.layout,f.ports,f.paths,
+                check(static_cast<bool>(apply_topology_edits(f.graph,f.layout,f.ports,f.paths,
                         {edit},out,sampled)),"transformed sampled-only edits still miss isolated contacts");
                 check_audited(f,out);
             }
@@ -552,19 +550,19 @@ int main(){
             for(auto& p:f.paths.edges[1].points)p.x=55;
             Routes out;TopologyEditReport report;
             for(const double dx:{-5.0,5.0}) {
-                require(static_cast<bool>(apply_topology_edits(f.graph,f.layout,f.ports,f.paths,
+                check(static_cast<bool>(apply_topology_edits(f.graph,f.layout,f.ports,f.paths,
                         {split(dx,-10)},out,{},&report)),"splitting at an existing crossing may immediately leave it");
                 check_audited(f,out);
             }
             const auto persistent=apply_topology_edits(f.graph,f.layout,f.ports,f.paths,
                     {split(0,-1000)},out,{},&report);
-            require(persistent.error==TopologyError::NoAdmissibleStep &&
+            check(persistent.error==TopologyError::NoAdmissibleStep &&
                     persistent.message==route_contact_message &&
                     out.edges.empty() && report.audits==0,"persistent collinear bend-route contact is rejected continuously");
             f=hidden_route_contact();
             f.layout.nodes[2].y=30;f.layout.nodes[3].y=1010;
             f.paths.edges[1].points={{56,40},{56,1010}};
-            require(static_cast<bool>(apply_topology_edits(f.graph,f.layout,f.ports,f.paths,
+            check(static_cast<bool>(apply_topology_edits(f.graph,f.layout,f.ports,f.paths,
                     {split(40,-1000)},out)),"supporting-line events outside finite routes remain legal");
             check_audited(f,out);
         }
@@ -576,13 +574,13 @@ int main(){
             Routes out;TopologyEditReport report;
             for(std::size_t variant=0;variant<8;++variant) {
                 auto transformed=f;auto edit=split(0,-10);transform(transformed,edit,1,variant);
-                require(static_cast<bool>(apply_topology_edits(transformed.graph,transformed.layout,
+                check(static_cast<bool>(apply_topology_edits(transformed.graph,transformed.layout,
                         transformed.ports,transformed.paths,{edit},out)),"qualified shared graph anchors remain legal");
                 check_audited(transformed,out);
                 edit.displacement.x*=100;edit.displacement.y*=100;
                 const auto status=apply_topology_edits(transformed.graph,transformed.layout,
                         transformed.ports,transformed.paths,{edit},out,{},&report);
-                require(status.error==TopologyError::NoAdmissibleStep &&
+                check(status.error==TopologyError::NoAdmissibleStep &&
                         status.message==route_contact_message &&
                         out.edges.empty() && report.audits==0,"shared-terminal collinear overlap is not exempt");
             }
@@ -592,7 +590,7 @@ int main(){
             Routes out;TopologyEditReport report;
             const auto status=apply_topology_edits(f.graph,f.layout,f.ports,f.paths,
                     {split(80,0)},out,{},&report);
-            require(status.error==TopologyError::NoAdmissibleStep &&
+            check(status.error==TopologyError::NoAdmissibleStep &&
                     status.message==route_contact_message &&
                     out.edges.empty() && report.audits==0,"continuous contact guard includes nonadjacent segments of its own route");
         }
@@ -601,14 +599,14 @@ int main(){
             Routes out;TopologyEditReport report;TopologyEditOptions limited;
             constexpr std::size_t constraints=8,evaluations=20;
             limited.audit.max_guard_constraints=constraints;limited.audit.max_guard_evaluations=evaluations;
-            require(static_cast<bool>(apply_topology_edits(f.graph,f.layout,f.ports,f.paths,
+            check(static_cast<bool>(apply_topology_edits(f.graph,f.layout,f.ports,f.paths,
                     {split(0,-11)},out,limited)),"adjacent fixed segments fit exact node/route work budgets");
             check_audited(f,out);
             for(const std::size_t limit:{std::size_t(6),std::size_t(10),std::size_t(11),evaluations-1}) {
                 limited.audit.max_guard_evaluations=limit;
                 const auto status=apply_topology_edits(f.graph,f.layout,f.ports,f.paths,
                         {split(0,-11)},out,limited,&report);
-                require(status.error==TopologyError::CapacityExceeded &&
+                check(status.error==TopologyError::CapacityExceeded &&
                         status.message=="topology surgery continuous route guard budget exhausted" &&
                         out.edges.empty() && report.audits==0,
                         "route orientation, polynomial and classification work consume the cumulative budget");
@@ -622,25 +620,25 @@ int main(){
             auto intermediate=f.paths;
             intermediate.edges[0].points={{10,5},{56.25,-26.25},{100,5}};
             TopologySignature signature;
-            require(audit_topology(f.graph,f.layout,f.ports,intermediate,signature).error==
+            check(audit_topology(f.graph,f.layout,f.ports,intermediate,signature).error==
                     TopologyError::InvalidGeometry,"independent frame exposes a hidden split-node collision");
             Routes out;TopologyEditReport report;
             const auto st=apply_topology_edits(f.graph,f.layout,f.ports,f.paths,{split(40,-1000)},out,{},&report);
-            require(st.error==TopologyError::NoAdmissibleStep && out.edges.empty() && report.audits==0,
+            check(st.error==TopologyError::NoAdmissibleStep && out.edges.empty() && report.audits==0,
                     "continuous split-node guard rejects a collision before the first sampled frame");
             TopologyEditOptions sampled;sampled.audit.analytic_guards=false;
-            require(static_cast<bool>(apply_topology_edits(f.graph,f.layout,f.ports,f.paths,
+            check(static_cast<bool>(apply_topology_edits(f.graph,f.layout,f.ports,f.paths,
                     {split(40,-1000)},out,sampled,&report)) && report.continuation_frames==8,
                     "explicit sampled-only edits reproduce the missed intermediate collision");
             check_audited(f,out);
-            require(static_cast<bool>(apply_topology_edits(f.graph,f.layout,f.ports,f.paths,
+            check(static_cast<bool>(apply_topology_edits(f.graph,f.layout,f.ports,f.paths,
                     {split(0,-27)},out,{},&report)) && out.edges[0].points[1].y==-22,
                     "continuous split guards permit final node-boundary tangency");
             check_audited(f,out);
             for(const double dx:{-50.0,50.0}) {
                 const auto incident=apply_topology_edits(f.graph,f.layout,f.ports,f.paths,
                     {split(dx,-2)},out,{},&report);
-                require(incident.error==TopologyError::NoAdmissibleStep &&
+                check(incident.error==TopologyError::NoAdmissibleStep &&
                         incident.message=="topology surgery would sweep through a node rectangle" &&
                         out.edges.empty() && report.audits==0,
                         "continuous split guards include both incident source and target rectangles");
@@ -654,7 +652,7 @@ int main(){
                     auto f=hidden_split(segment_only);auto edit=split(40,-1000);
                     transform(f,edit,scale,variant);
                     TopologySignature signature;
-                    require(static_cast<bool>(audit_topology(f.graph,f.layout,f.ports,f.paths,signature)),
+                    check(static_cast<bool>(audit_topology(f.graph,f.layout,f.ports,f.paths,signature)),
                             "transformed hidden edit has a valid baseline");
                     const auto a=f.paths.edges[0].points.front(), b=f.paths.edges[0].points.back();
                     const Point seed{(a.x+b.x)/2,(a.y+b.y)/2};
@@ -663,13 +661,13 @@ int main(){
                     auto intermediate=f.paths;intermediate.edges[0].points={a,point,b};
                     if(segment_only)for(const auto& p:intermediate.edges[0].points) {
                         const auto& box=f.layout.nodes[2];
-                        require(!(p.x>box.x && p.x<box.x+box.width && p.y>box.y && p.y<box.y+box.height),
+                        check(!(p.x>box.x && p.x<box.x+box.width && p.y>box.y && p.y<box.y+box.height),
                                 "all waypoints remain outside during the segment-interior collision");
                     }
-                    require(audit_topology(f.graph,f.layout,f.ports,intermediate,signature).error==
+                    check(audit_topology(f.graph,f.layout,f.ports,intermediate,signature).error==
                             TopologyError::InvalidGeometry,"transformed independent frame exposes the edit collision");
                     Routes out;out.edges.resize(1);TopologyEditReport report;report.inserted_bends=1;
-                    require(apply_topology_edits(f.graph,f.layout,f.ports,f.paths,{edit},out,{},&report).error==
+                    check(apply_topology_edits(f.graph,f.layout,f.ports,f.paths,{edit},out,{},&report).error==
                             TopologyError::NoAdmissibleStep && out.edges.empty() && report.audits==0,
                             "continuous edit guards catch waypoint and segment sweeps across transformed fixtures");
                 }
@@ -688,33 +686,33 @@ int main(){
             constexpr std::size_t batch_evaluations=2*one_edit_work+8+6;
             limited.audit.max_guard_constraints=one_edit_work;
             limited.audit.max_guard_evaluations=one_edit_work;
-            require(static_cast<bool>(apply_topology_edits(f.graph,f.layout,f.ports,f.paths,
+            check(static_cast<bool>(apply_topology_edits(f.graph,f.layout,f.ports,f.paths,
                     {split(0,-10)},out,limited,&report)),"one safe edit fits exact continuous-node budgets");
             limited.audit.max_guard_constraints=one_edit_work-1;
-            require(apply_topology_edits(f.graph,f.layout,f.ports,f.paths,{split(0,-10)},out,limited,&report).error==
+            check(apply_topology_edits(f.graph,f.layout,f.ports,f.paths,{split(0,-10)},out,limited,&report).error==
                     TopologyError::CapacityExceeded && out.edges.empty() && report.audits==0,
                     "continuous edit constraint budget clears all outputs");
             limited.audit.max_guard_constraints=one_edit_work;limited.audit.max_guard_evaluations=one_edit_work-1;
-            require(apply_topology_edits(f.graph,f.layout,f.ports,f.paths,{split(0,-10)},out,limited,&report).error==
+            check(apply_topology_edits(f.graph,f.layout,f.ports,f.paths,{split(0,-10)},out,limited,&report).error==
                     TopologyError::CapacityExceeded && report.audits==0,
                     "continuous edit evaluation budget fails transactionally");
             limited.audit.max_guard_constraints=batch_constraints;limited.audit.max_guard_evaluations=batch_evaluations;
-            require(static_cast<bool>(apply_topology_edits(f.graph,f.layout,f.ports,f.paths,
+            check(static_cast<bool>(apply_topology_edits(f.graph,f.layout,f.ports,f.paths,
                     {split(0,-10),split(0,-11)},out,limited,&report)) && report.inserted_bends==2,
                     "two safe edits share exact cumulative node and route budgets");
             check_audited(f,out);
             limited.audit.max_guard_constraints=batch_constraints-1;
-            require(apply_topology_edits(f.graph,f.layout,f.ports,f.paths,
+            check(apply_topology_edits(f.graph,f.layout,f.ports,f.paths,
                     {split(0,-10),split(0,-11)},out,limited,&report).error==TopologyError::CapacityExceeded &&
                     out.edges.empty() && report.inserted_bends==0,
                     "a later edit's constraint exhaustion rolls back the entire batch");
             limited.audit.max_guard_constraints=batch_constraints;limited.audit.max_guard_evaluations=batch_evaluations-1;
-            require(apply_topology_edits(f.graph,f.layout,f.ports,f.paths,
+            check(apply_topology_edits(f.graph,f.layout,f.ports,f.paths,
                     {split(0,-10),split(0,-11)},out,limited,&report).error==TopologyError::CapacityExceeded &&
                     out.edges.empty() && report.audits==0,
                     "a later edit cannot restart the shared evaluation budget");
             const auto hidden=hidden_split(true);limited={};limited.audit.max_guard_evaluations=7;
-            require(apply_topology_edits(hidden.graph,hidden.layout,hidden.ports,hidden.paths,
+            check(apply_topology_edits(hidden.graph,hidden.layout,hidden.ports,hidden.paths,
                     {split(40,-1000)},out,limited,&report).error==TopologyError::CapacityExceeded &&
                     out.edges.empty() && report.audits==0,
                     "split-node polynomial work obeys the same evaluation limit");
@@ -723,14 +721,14 @@ int main(){
             auto f=horizontal();
             Routes output;TopologyEditReport report;
             const auto st=apply_topology_edits(f.graph,f.layout,f.ports,f.paths,{split(0,-24)},output,{},&report);
-            if(!st) throw std::runtime_error("valid split failed: "+st.message);
-            require(output.edges.size()==1 && output.edges[0].points.size()==3,
+            if(!st) check(false, "%s", (std::string("valid split failed: "+st.message)).c_str());
+            check(output.edges.size()==1 && output.edges[0].points.size()==3,
                     "explicit segment converted into two segments");
-            require(output.edges[0].points[0].x==10 && output.edges[0].points.back().x==100,
+            check(output.edges[0].points[0].x==10 && output.edges[0].points.back().x==100,
                     "exact ports preserved");
-            require(output.edges[0].points[1].x==55 && output.edges[0].points[1].y==-19,
+            check(output.edges[0].points[1].x==55 && output.edges[0].points[1].y==-19,
                     "bend inserted at requested geometric position");
-            require(report.inserted_bends==1 && report.removed_bends==0 &&
+            check(report.inserted_bends==1 && report.removed_bends==0 &&
                     report.audits==9 && report.continuation_frames==8,
                     "every intermediate bend geometry audited");
             check_audited(f,output);
@@ -743,10 +741,10 @@ int main(){
             merge.kind=TopologyEditKind::BendToStraight;
             merge.point_index=1;
             auto st=apply_topology_edits(f.graph,f.layout,f.ports,f.paths,{merge},out,{},&report);
-            require(static_cast<bool>(st),"redundant straight connector point can be pruned");
-            require(out.edges[0].points.size()==2 && out.edges[0].points[0].x==10 &&
+            check(static_cast<bool>(st),"redundant straight connector point can be pruned");
+            check(out.edges[0].points.size()==2 && out.edges[0].points[0].x==10 &&
                     out.edges[0].points[1].x==100,"merge preserves exact route geometry");
-            require(report.removed_bends==1 && report.audits==2 &&
+            check(report.removed_bends==1 && report.audits==2 &&
                     report.continuation_frames==0,"merge audited transactionally");
             check_audited(f,out);
         }
@@ -755,24 +753,24 @@ int main(){
             Routes out;out.edges.resize(2);
             TopologyEditReport report;report.inserted_bends=8;
             const auto st=apply_topology_edits(f.graph,f.layout,f.ports,f.paths,{split(0,0)},out,{},&report);
-            require(st.error==TopologyError::InvalidGeometry,"zero bend is not a StraightToBend event");
-            require(out.edges.empty() && report.inserted_bends==0,"failure clears all outputs");
+            check(st.error==TopologyError::InvalidGeometry,"zero bend is not a StraightToBend event");
+            check(out.edges.empty() && report.inserted_bends==0,"failure clears all outputs");
         }
         {
             auto f=horizontal();
             Routes out;
             // Moving the bend into obstacle C is rejected by geometry validator.
             const auto st=apply_topology_edits(f.graph,f.layout,f.ports,f.paths,{split(0,32)},out);
-            require(st.error==TopologyError::NoAdmissibleStep,"node-through-route split forbidden");
-            require(out.edges.empty(),"forbidden split never exposes partial route");
+            check(st.error==TopologyError::NoAdmissibleStep,"node-through-route split forbidden");
+            check(out.edges.empty(),"forbidden split never exposes partial route");
         }
         {
             auto f=parallel();
             Routes out;
             // This detour would introduce two new proper crossings with edge 1.
             const auto st=apply_topology_edits(f.graph,f.layout,f.ports,f.paths,{split(0,130)},out);
-            require(st.error==TopologyError::NoAdmissibleStep,"new crossings must fail");
-            require(out.edges.empty(),"new crossing rollback");
+            check(st.error==TopologyError::NoAdmissibleStep,"new crossings must fail");
+            check(out.edges.empty(),"new crossing rollback");
         }
         {
             auto f=horizontal();
@@ -780,26 +778,26 @@ int main(){
             TopologyEdit merge;merge.kind=TopologyEditKind::BendToStraight;merge.point_index=1;
             Routes out;
             const auto st=apply_topology_edits(f.graph,f.layout,f.ports,f.paths,{merge},out);
-            require(st.error==TopologyError::NoAdmissibleStep,"nonstraight bend may not be silently pruned");
+            check(st.error==TopologyError::NoAdmissibleStep,"nonstraight bend may not be silently pruned");
         }
         {
             auto f=horizontal();
             Routes out;TopologyEditReport report;
             TopologyEditOptions limited;limited.max_edits=1;
-            require(apply_topology_edits(f.graph,f.layout,f.ports,f.paths,
+            check(apply_topology_edits(f.graph,f.layout,f.ports,f.paths,
                    {split(0,-10),split(0,-11)},out,limited,&report).error==
                    TopologyError::CapacityExceeded,"batch edit count bounded");
-            require(out.edges.empty() && report.audits==0,"preflight budget does not publish candidate");
+            check(out.edges.empty() && report.audits==0,"preflight budget does not publish candidate");
             limited={};limited.max_audits=2;
-            require(apply_topology_edits(f.graph,f.layout,f.ports,f.paths,
+            check(apply_topology_edits(f.graph,f.layout,f.ports,f.paths,
                    {split(0,-10)},out,limited).error==TopologyError::CapacityExceeded,
                    "cumulative audit budget enforced");
             limited={};limited.audit.max_points_per_route=2;
-            require(apply_topology_edits(f.graph,f.layout,f.ports,f.paths,
+            check(apply_topology_edits(f.graph,f.layout,f.ports,f.paths,
                    {split(0,-10)},out,limited).error==TopologyError::CapacityExceeded,
                    "single-edge waypoint budget enforced");
             limited={};limited.continuation_frames=0;
-            require(apply_topology_edits(f.graph,f.layout,f.ports,f.paths,
+            check(apply_topology_edits(f.graph,f.layout,f.ports,f.paths,
                    {split(0,-10)},out,limited).error==TopologyError::InvalidOptions,
                    "invalid continuation-frame configuration rejected");
         }
@@ -807,15 +805,15 @@ int main(){
             auto f=horizontal();
             Routes out;
             auto e=split(0,-7);e.segment_fraction=1.0;
-            require(apply_topology_edits(f.graph,f.layout,f.ports,f.paths,{e},out).error==
+            check(apply_topology_edits(f.graph,f.layout,f.ports,f.paths,{e},out).error==
                     TopologyError::InvalidInput,"endpoint fractions cannot add duplicate vertices");
             e=split(0,-7);e.point_index=99;
-            require(apply_topology_edits(f.graph,f.layout,f.ports,f.paths,{e},out).error==
+            check(apply_topology_edits(f.graph,f.layout,f.ports,f.paths,{e},out).error==
                     TopologyError::InvalidInput,"invalid route segment index rejected");
             TopologyEdit merge;merge.kind=TopologyEditKind::BendToStraight;merge.point_index=0;
-            require(apply_topology_edits(f.graph,f.layout,f.ports,f.paths,{merge},out).error==
+            check(apply_topology_edits(f.graph,f.layout,f.ports,f.paths,{merge},out).error==
                     TopologyError::InvalidInput,"terminal anchors cannot be removed");
-            require(out.edges.empty(),"invalid commands leave empty output");
+            check(out.edges.empty(),"invalid commands leave empty output");
         }
         {
             // 50 deterministic trials varying the explicit bend magnitude.
@@ -828,18 +826,13 @@ int main(){
                 const auto edit=split(dx,dy);
                 auto one=apply_topology_edits(f.graph,f.layout,f.ports,f.paths,{edit},a);
                 auto two=apply_topology_edits(f.graph,f.layout,f.ports,f.paths,{edit},b);
-                require(static_cast<bool>(one) && static_cast<bool>(two),"deterministic safe edits succeed");
-                require(a.edges[0].points.size()==3 &&
+                check(static_cast<bool>(one) && static_cast<bool>(two),"deterministic safe edits succeed");
+                check(a.edges[0].points.size()==3 &&
                         a.edges[0].points[1].x==b.edges[0].points[1].x &&
                         a.edges[0].points[1].y==b.edges[0].points[1].y,
                         "edits are deterministic");
                 check_audited(f,a);
             }
         }
-        std::cout<<"topology event surgery: all checks passed\n";
-        return EXIT_SUCCESS;
-    }catch(const std::exception& ex){
-        std::cerr<<"topology event surgery: "<<ex.what()<<'\n';
-        return EXIT_FAILURE;
     }
 }

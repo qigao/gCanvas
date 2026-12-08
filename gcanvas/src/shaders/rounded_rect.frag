@@ -44,17 +44,26 @@ float sdEllipse(vec2 p, vec2 radii)
     return k0 * (k0 - 1.0) / max(k1, 0.0001);
 }
 
-float boundedAlpha(int index, vec2 uv, vec2 uv_minimum, vec2 uv_maximum)
+float median(float r, float g, float b)
+{
+    return max(min(r, g), min(max(r, g), b));
+}
+
+float boundedAlpha(int index, vec2 uv, vec2 uv_minimum, vec2 uv_maximum, float msdf_screen_px)
 {
     float in_bounds = step(uv_minimum.x, uv.x) * step(uv_minimum.y, uv.y) *
                       step(uv.x, uv_maximum.x) * step(uv.y, uv_maximum.y);
-    return texture(textures[index], uv).a * in_bounds;
+    vec4 texel = texture(textures[index], uv);
+    float cov = msdf_screen_px > 0.0
+        ? clamp(msdf_screen_px * (texel.a - 0.5) + 0.5, 0.0, 1.0)
+        : texel.a;
+    return cov * in_bounds;
 }
 
 float morphAlpha(int index, vec2 uv, vec2 basis_x, vec2 basis_y,
-                 vec2 uv_minimum, vec2 uv_maximum, bool dilate)
+                 vec2 uv_minimum, vec2 uv_maximum, bool dilate, float msdf_screen_px)
 {
-    float result = boundedAlpha(index, uv, uv_minimum, uv_maximum);
+    float result = boundedAlpha(index, uv, uv_minimum, uv_maximum, msdf_screen_px);
     for (int y = -MORPH_KERNEL_RADIUS; y <= MORPH_KERNEL_RADIUS; ++y)
     {
         for (int x = -MORPH_KERNEL_RADIUS; x <= MORPH_KERNEL_RADIUS; ++x)
@@ -62,7 +71,7 @@ float morphAlpha(int index, vec2 uv, vec2 basis_x, vec2 basis_y,
             if (x * x + y * y > MORPH_KERNEL_RADIUS * MORPH_KERNEL_RADIUS)
                 continue;
             vec2 sample_uv = uv + float(x) * basis_x + float(y) * basis_y;
-            float sample_alpha = boundedAlpha(index, sample_uv, uv_minimum, uv_maximum);
+            float sample_alpha = boundedAlpha(index, sample_uv, uv_minimum, uv_maximum, msdf_screen_px);
             result = dilate ? max(result, sample_alpha) : min(result, sample_alpha);
         }
     }
@@ -84,7 +93,7 @@ void main()
     vec2 resolution = data.sampler_index1_use_tint1_resolution2.zw;
     vec2 shadow_blur = vec2(data.shadow_blur2_is_msdf1.x,
                             data.shadow_blur2_is_msdf1.z);
-    int is_msdf = int(data.shadow_blur2_is_msdf1.y);
+    float msdf_px_range = data.shadow_blur2_is_msdf1.y;
 
     float dominant_axis = (resolution.x / resolution.y > 0.0) ? resolution.x : resolution.y;
     vec4 border_radius_norm = border_radius / dominant_axis;
@@ -164,28 +173,38 @@ void main()
     }
 
     vec4 image = texture(textures[index], uv_tex_varying.xy);
+    float msdf_screen_px = 0.0;
+    if (msdf_px_range > 0.0)
+    {
+        vec2 unit_range = vec2(msdf_px_range) / max(vec2(textureSize(textures[index], 0)), vec2(1.0));
+        vec2 screen_tex_size = vec2(1.0) / max(fwidth(uv_tex_varying.xy), vec2(1e-6));
+        msdf_screen_px = max(0.5 * dot(unit_range, screen_tex_size), 1.0);
+    }
     if (effect_mode == 3)
     {
         vec2 shifted_uv = uv_tex_varying.xy - effect.xy;
         vec2 uv_minimum = data.uvs.xy;
         vec2 uv_maximum = data.uvs.zw;
+        float base_alpha = msdf_screen_px > 0.0
+            ? clamp(msdf_screen_px * (median(image.r, image.g, image.b) - 0.5) + 0.5, 0.0, 1.0)
+            : image.a;
         float shifted_alpha = morphAlpha(
             index, shifted_uv, data.border_radius.xy, data.border_radius.zw,
-            uv_minimum, uv_maximum, true);
-        outColor = vec4(color.rgb, shape * image.a * (1.0 - shifted_alpha) * color.a);
+            uv_minimum, uv_maximum, true, msdf_screen_px);
+        outColor = vec4(color.rgb, shape * base_alpha * (1.0 - shifted_alpha) * color.a);
     }
     else if (effect_mode == 4)
     {
         float eroded_alpha = morphAlpha(
             index, uv_tex_varying.xy, data.border_radius.xy, data.border_radius.zw,
-            data.uvs.xy, data.uvs.zw, false);
+            data.uvs.xy, data.uvs.zw, false, msdf_screen_px);
         outColor = vec4(color.rgb, shape * eroded_alpha * color.a);
     }
-    else if (is_msdf > 0)
+    else if (msdf_px_range > 0.0)
     {
-        float distance = image.r;
-        float antialias = fwidth(distance);
-        float coverage = smoothstep(0.5 - antialias, 0.5 + antialias, distance);
+        float sd = median(image.r, image.g, image.b);
+        float screen_px_dist = msdf_screen_px * (sd - 0.5);
+        float coverage = clamp(screen_px_dist + 0.5, 0.0, 1.0);
         outColor = vec4(color.rgb, shape * coverage * color.a);
     }
     else if (use_tint == 1)

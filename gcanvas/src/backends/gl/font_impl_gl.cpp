@@ -29,11 +29,37 @@ namespace GCANVAS_GL_PROFILE_NAMESPACE
         if (!_loaded)
             return;
 
+        sync_atlas_image_pixels();
         auto* iiv = static_cast<ImageImplGl*>(_texture_atlas.get());
         iiv->upload();
         release_atlas_pixels();
+        clear_dirty_atlas();
 
         _uploaded = true;
+    }
+
+    void FontImplGl::sync_atlas()
+    {
+        if (!_loaded)
+            return;
+        if (!_uploaded)
+        {
+            upload();
+            return;
+        }
+        if (!has_dirty_atlas())
+            return;
+
+        int dirty_y = 0;
+        int dirty_h = 0;
+        const bool has_rows = dirty_atlas_rows(dirty_y, dirty_h);
+        sync_atlas_image_pixels();
+        auto* iiv = static_cast<ImageImplGl*>(_texture_atlas.get());
+        if (has_rows)
+            iiv->upload_rows(dirty_y, dirty_h);
+        else
+            iiv->upload_update();
+        clear_dirty_atlas();
     }
 
     std::unique_ptr<Image> FontImplGl::create_atlas(int width, int height, int components,

@@ -30,6 +30,7 @@ namespace GCANVAS_GL_PROFILE_NAMESPACE
 
         void upload();
         void upload_update();
+        void upload_rows(int y, int height);
         void bind(GLuint texture_unit);
 
     private:

@@ -1,3 +1,10 @@
+#define TINYTEST_NO_MAIN
+
+namespace
+{
+    const char* g_backend = nullptr;
+}
+
 #include "gcanvas/window.hpp"
 #include "native_window_callbacks.hpp"
 #include "window_impl.hpp"
@@ -48,7 +55,7 @@ namespace
         XSync(display, False);
         const auto xid = glfwGetX11Window(native);
         std::unique_ptr<Display, decltype(&XCloseDisplay)> peer(XOpenDisplay(nullptr), XCloseDisplay);
-        if (!peer) throw std::runtime_error("cannot open independent X11 test client");
+        if (!peer) check(false, "%s", (std::string("cannot open independent X11 test client")).c_str());
         const auto root = DefaultRootWindow(peer.get());
         config.title = "gCanvas X11 capture sibling";
         config.visible = true;
@@ -60,7 +67,7 @@ namespace
         XSync(peer.get(), False);
         window.poll_events();
         if (!window.supports_pointer_capture())
-            throw std::runtime_error("X11 capture unavailable");
+            check(false, "%s", (std::string("X11 capture unavailable")).c_str());
 
         const auto peer_grab = [&] {
             return XGrabPointer(peer.get(), root, False, ButtonPressMask | ButtonReleaseMask,
@@ -72,18 +79,18 @@ namespace
         };
         // Establish that native acquisition errors propagate and do not publish ownership.
         if (peer_grab() != GrabSuccess)
-            throw std::runtime_error("peer could not acquire initial X11 pointer grab");
+            check(false, "%s", (std::string("peer could not acquire initial X11 pointer grab")).c_str());
         bool rejected = false;
         try { window.set_pointer_capture(true); }
         catch (const std::runtime_error&) { rejected = true; }
         peer_release();
         if (!rejected || window.has_pointer_capture())
-            throw std::runtime_error("failed X11 grab published capture ownership");
+            check(false, "%s", (std::string("failed X11 grab published capture ownership")).c_str());
 
         window.set_pointer_capture(true);
         window.set_pointer_capture(true);
         if (!window.has_pointer_capture() || peer_grab() != AlreadyGrabbed)
-            throw std::runtime_error("X11 capture did not own the server grab");
+            check(false, "%s", (std::string("X11 capture did not own the server grab")).c_str());
 
         bool sibling_rejected = false;
         try { sibling->set_pointer_capture(true); }
@@ -91,7 +98,7 @@ namespace
         sibling->set_pointer_capture(false);
         if (!sibling_rejected || sibling->has_pointer_capture() ||
             !window.has_pointer_capture() || peer_grab() != AlreadyGrabbed)
-            throw std::runtime_error("X11 sibling changed another window's capture");
+            check(false, "%s", (std::string("X11 sibling changed another window's capture")).c_str());
 
         // Move the real pointer outside the client rectangle. GLFW must still
         // deliver the motion to the original gCanvas window, unconstrained.
@@ -108,7 +115,7 @@ namespace
         XSync(peer.get(), False);
         window.poll_events();
         if (!moved || (moved->x >= 0 && moved->x < window.get_width()))
-            throw std::runtime_error("X11 grab did not deliver outside-window motion");
+            check(false, "%s", (std::string("X11 grab did not deliver outside-window motion")).c_str());
 
         bool focus_lost = false;
         auto focus = window.subscribe_focus_listener([&](gcanvas::focus_event event) {
@@ -119,16 +126,16 @@ namespace
         XSync(peer.get(), False);
         window.poll_events();
         if (!focus_lost || window.has_pointer_capture() || peer_grab() != GrabSuccess)
-            throw std::runtime_error("X11 focus loss did not release server grab before notification");
+            check(false, "%s", (std::string("X11 focus loss did not release server grab before notification")).c_str());
         peer_release();
 
         sibling->set_pointer_capture(true);
         if (!sibling->has_pointer_capture() || window.has_pointer_capture() ||
             peer_grab() != AlreadyGrabbed)
-            throw std::runtime_error("X11 sibling did not acquire its own capture");
+            check(false, "%s", (std::string("X11 sibling did not acquire its own capture")).c_str());
         sibling->close();
         if (sibling->has_pointer_capture() || peer_grab() != GrabSuccess)
-            throw std::runtime_error("Closing the X11 sibling retained the server grab");
+            check(false, "%s", (std::string("Closing the X11 sibling retained the server grab")).c_str());
         peer_release();
         sibling.reset();
         if (config.backend == gcanvas::Backend::OpenGL)
@@ -141,7 +148,7 @@ namespace
         window.set_pointer_capture(false);
         window.set_pointer_capture(false);
         if (window.has_pointer_capture() || peer_grab() != GrabSuccess)
-            throw std::runtime_error("X11 explicit release retained server grab");
+            check(false, "%s", (std::string("X11 explicit release retained server grab")).c_str());
         peer_release();
         glfwHideWindow(native);
         window.poll_events();
@@ -230,7 +237,7 @@ namespace
         auto& image = canvas->create_image(1, 1, 4, red.data(), red.size());
         const auto* original_pixels = image.pixels().data();
         if (!render_image_and_verify(*canvas, image, width, height, {255, 0, 0, 255}))
-            throw std::runtime_error("initial OpenGL image pixels differ");
+            check(false, "%s", (std::string("initial OpenGL image pixels differ")).c_str());
 
         host.reject_update = true;
         bool rejected = false;
@@ -244,9 +251,9 @@ namespace
         }
         host.reject_update = false;
         if (!rejected || image.pixels() != red || image.pixels().data() != original_pixels)
-            throw std::runtime_error("rejected OpenGL upload changed retained CPU pixels");
+            check(false, "%s", (std::string("rejected OpenGL upload changed retained CPU pixels")).c_str());
         if (!render_image_and_verify(*canvas, image, width, height, {255, 0, 0, 255}))
-            throw std::runtime_error("rejected OpenGL upload changed the texture");
+            check(false, "%s", (std::string("rejected OpenGL upload changed the texture")).c_str());
 
         bool invalid_span = false;
         try
@@ -258,15 +265,15 @@ namespace
             invalid_span = true;
         }
         if (!invalid_span || image.pixels() != red || image.pixels().data() != original_pixels)
-            throw std::runtime_error("invalid update span changed retained CPU pixels");
+            check(false, "%s", (std::string("invalid update span changed retained CPU pixels")).c_str());
         image.update_data(image.pixels().data(), image.pixels().size());
         if (image.pixels() != red)
-            throw std::runtime_error("aliased OpenGL update changed its source pixels");
+            check(false, "%s", (std::string("aliased OpenGL update changed its source pixels")).c_str());
 
         image.update_data(green.data(), green.size());
         if (image.pixels() != green ||
             !render_image_and_verify(*canvas, image, width, height, {0, 255, 0, 255}))
-            throw std::runtime_error("OpenGL image retry failed to commit both copies");
+            check(false, "%s", (std::string("OpenGL image retry failed to commit both copies")).c_str());
     }
 #endif
 
@@ -302,7 +309,7 @@ namespace
         const auto pixels = canvas.read_pixels();
         canvas.present_frame();
         if (pixels.size() != static_cast<std::size_t>(width) * height * 4U)
-            throw std::runtime_error("rounded fill readback extent mismatch");
+            check(false, "%s", (std::string("rounded fill readback extent mismatch")).c_str());
 
         const auto sample = [&](int x, int y) {
             return sample_pixel(pixels, backend, width, height, x, y)[0];
@@ -313,7 +320,7 @@ namespace
                 if (const auto red = sample(x, y); red > 8 && red < 247)
                     ++partial_corner_pixels;
         if (sample(10, 12) > 8 || sample(28, 27) < 247 || partial_corner_pixels < 3)
-            throw std::runtime_error("rounded fill lacks antialiased corner coverage");
+            check(false, "%s", (std::string("rounded fill lacks antialiased corner coverage")).c_str());
         std::cout << backend << " rounded fill corner antialiasing PASS\n";
     }
 
@@ -344,7 +351,7 @@ namespace
                     canvas, pixels, "opengl", extent, extent, 7.0f + 12.0f * (slot % 5),
                     7.0f + 12.0f * (slot / 5));
                 if (pixel != colors[index(slot)])
-                    throw std::runtime_error("OpenGL sampled the wrong image after reusing slots");
+                    check(false, "%s", (std::string("OpenGL sampled the wrong image after reusing slots")).c_str());
             }
             canvas.present_frame();
         }
@@ -497,7 +504,7 @@ namespace
         };
         const auto sampled = canvas.sampled_quad_bounds(offscreen, 0.0f, 1.0f, shadow, bounds_at);
         if (!bounds_at(offscreen).empty() || sampled.empty())
-            throw std::runtime_error("Offscreen glyphs did not report their visible shadow");
+            check(false, "%s", (std::string("Offscreen glyphs did not report their visible shadow")).c_str());
         canvas.set_clear_color(gcanvas::color(0, 0, 0, 255));
         canvas.draw_text_shadow(0.0f, 4.0f, "HI", shadow.blur_radius, shadow.spread_radius,
                                 gcanvas::Transform::translation(shadow.offset_x, shadow.offset_y) *
@@ -506,7 +513,7 @@ namespace
         const auto shadow_pixels = canvas.read_pixels();
         canvas.present_frame();
         if (!proves_coverage(shadow_pixels, sampled))
-            throw std::runtime_error("Sampled glyph bounds do not contain rendered shadow pixels");
+            check(false, "%s", (std::string("Sampled glyph bounds do not contain rendered shadow pixels")).c_str());
         std::cout << backend << " offscreen glyph shadow bounds PASS\n";
         if (rotated < 8U || untransformed != 0U)
         {
@@ -540,7 +547,7 @@ namespace
             const auto pixels = canvas.read_pixels();
             canvas.present_frame();
             if (pixels.size() != static_cast<std::size_t>(width) * height * 4U)
-                throw std::runtime_error("Physical clip readback extent changed");
+                check(false, "%s", (std::string("Physical clip readback extent changed")).c_str());
 
             const int x0 = static_cast<int>(std::floor(8 * dpi));
             const int y0 = static_cast<int>(std::floor(8 * dpi));
@@ -554,7 +561,7 @@ namespace
                     const bool inside = x >= x0 && x < x1 && y >= y0 && y < y1;
                     if ((inside ? pixel[0] < 250 : pixel[0] > 2) ||
                         pixel[1] > 2 || pixel[2] > 2 || pixel[3] < 250)
-                        throw std::runtime_error("Physical clip pixel mismatch");
+                        check(false, "%s", (std::string("Physical clip pixel mismatch")).c_str());
                 }
             }
         }
@@ -708,14 +715,14 @@ namespace
         const auto edge = canvas.prepare_path(path, stroke, line_width, transform, remaining);
         if (fill.bounds().empty() || edge.bounds().empty() ||
             !(remaining < after_fill && after_fill < original_budget))
-            throw std::runtime_error("Prepared path bounds or accumulated mesh charge is missing");
+            check(false, "%s", (std::string("Prepared path bounds or accumulated mesh charge is missing")).c_str());
 
         std::size_t exhausted = 1;
         bool refused = false;
         try { (void)canvas.prepare_path(path, gradient, 0.0f, transform, exhausted); }
         catch (const std::length_error&) { refused = true; }
         if (!refused || exhausted != 1)
-            throw std::runtime_error("Prepared path did not preserve an exhausted budget");
+            check(false, "%s", (std::string("Prepared path did not preserve an exhausted budget")).c_str());
 
         const auto metrics = canvas.metrics();
         auto shifted = metrics;
@@ -726,7 +733,7 @@ namespace
         catch (const std::logic_error&) { stale = true; }
         canvas.set_metrics(metrics);
         if (!stale)
-            throw std::runtime_error("Prepared geometry accepted a changed projection");
+            check(false, "%s", (std::string("Prepared geometry accepted a changed projection")).c_str());
 
         const auto read_frame = [&] {
             canvas.draw_frame();
@@ -745,7 +752,7 @@ namespace
         canvas.submit_prepared_path(edge);
         const auto replay = read_frame();
         if (replay != direct || replay.size() != static_cast<std::size_t>(width) * height * 4U)
-            throw std::runtime_error("Prepared path pixels differ from direct fill and stroke");
+            check(false, "%s", (std::string("Prepared path pixels differ from direct fill and stroke")).c_str());
 
         const auto bounds = edge.bounds();
         bool visible = false;
@@ -758,11 +765,11 @@ namespace
                     continue;
                 visible = true;
                 if (x < bounds.x0 || x >= bounds.x1 || y < bounds.y0 || y >= bounds.y1)
-                    throw std::runtime_error("Prepared path pixels escaped their physical bounds");
+                    check(false, "%s", (std::string("Prepared path pixels escaped their physical bounds")).c_str());
             }
         }
         if (!visible)
-            throw std::runtime_error("Prepared path did not render visible pixels");
+            check(false, "%s", (std::string("Prepared path did not render visible pixels")).c_str());
         std::cout << backend << " prepared path replay and physical bounds PASS\n";
     }
 
@@ -970,10 +977,10 @@ namespace
                 canvas.get_width(), canvas.get_height(), static_cast<float>(x), static_cast<float>(y));
             for (std::size_t channel = 0; channel < expected.size(); ++channel)
                 if (std::abs(static_cast<int>(actual[channel]) - expected[channel]) > 3)
-                    throw std::runtime_error("managed Vulkan layer pixel " +
+                    check(false, "%s", (std::string("managed Vulkan layer pixel " +
                         std::to_string(x) + "," + std::to_string(y) + " channel " +
                         std::to_string(channel) + " expected " + std::to_string(expected[channel]) +
-                        " actual " + std::to_string(actual[channel]));
+                        " actual " + std::to_string(actual[channel]))).c_str());
         };
         // Root alpha deliberately stays additive; inner alpha must be
         // source-over. This differentiates both primitive and material variants.
@@ -1031,8 +1038,8 @@ namespace
                     : 0;
                 for (const auto channel : actual)
                     if (std::abs(static_cast<int>(channel) - expected) > 3)
-                        throw std::runtime_error("managed Vulkan Gaussian impulse mismatch at " +
-                            std::to_string(x) + "," + std::to_string(y));
+                        check(false, "%s", (std::string("managed Vulkan Gaussian impulse mismatch at " +
+                            std::to_string(x) + "," + std::to_string(y))).c_str());
             }
         canvas.set_metrics(saved);
         std::cout << "Vulkan managed Gaussian impulse / frame-slot pixels PASS\n";
@@ -1086,7 +1093,7 @@ namespace
                                                     weight(dy) / total)) : 0;
                 for (const auto channel : actual)
                     if (std::abs(static_cast<int>(channel) - expected) > 3)
-                        throw std::runtime_error("managed Vulkan variable Gaussian impulse mismatch");
+                        check(false, "%s", (std::string("managed Vulkan variable Gaussian impulse mismatch")).c_str());
             }
         // The two managed slots currently hold full-target pools. Replace
         // them independently at completion, then alternate translated and
@@ -1117,10 +1124,10 @@ namespace
         const auto local = canvas.read_pixels();
         canvas.present_frame();
         if (pixels.size() != local.size())
-            throw std::runtime_error("Managed Vulkan local readback extent mismatch");
+            check(false, "%s", (std::string("Managed Vulkan local readback extent mismatch")).c_str());
         for (std::size_t i = 0; i < local.size(); ++i)
             if (std::abs(static_cast<int>(local[i])-static_cast<int>(pixels[i])) > 2)
-                throw std::runtime_error("Managed Vulkan local/full frame mismatch");
+                check(false, "%s", (std::string("Managed Vulkan local/full frame mismatch")).c_str());
         // Previous slot: source (12,13), halo 10, unpadded bounds
         // [2,3,23,24). Current slot: source (10,10), halo 16, bounds
         // [0,0,27,27). Account for actual root-lattice padding after
@@ -1135,7 +1142,7 @@ namespace
             static_cast<std::size_t>(last_right) *
                 static_cast<std::size_t>(last_bottom+(height-last_bottom)%2));
         if (canvas.layer_limits().retained_local_pixels != expected_pool)
-            throw std::runtime_error("Managed Vulkan local slot pool extent mismatch");
+            check(false, "%s", (std::string("Managed Vulkan local slot pool extent mismatch")).c_str());
         canvas.set_metrics(saved);
         std::cout << "Vulkan managed Gaussian17 effect-chain / frame-slot pixels PASS\n";
         std::cout << "Vulkan managed local effect / mixed extent frame-slot pixels PASS\n";
@@ -1144,13 +1151,8 @@ namespace
 #endif
 } // namespace
 
-int main(int argc, char** argv)
-{
-    if (argc != 2)
-    {
-        std::cerr << "usage: gcanvas_gpu_test <opengl|vulkan>\n";
-        return 2;
-    }
+suite("gcanvas gpu smoke") {
+    it("renders through the selected backend") {
 
     try
     {
@@ -1160,7 +1162,7 @@ int main(int argc, char** argv)
         config.visible = false;
         config.decorated = false;
         config.vsync = false;
-        const std::string backend = argv[1];
+        const std::string backend = g_backend;
         if (backend == "opengl")
         {
             config.backend = gcanvas::Backend::OpenGL;
@@ -1172,7 +1174,7 @@ int main(int argc, char** argv)
         else
         {
             std::cerr << "unknown backend: " << backend << '\n';
-            return 2;
+check(false, "unsatisfied scenario guard");
         }
 
         // Use a separate actual context so the existing resource-limit cases
@@ -1204,33 +1206,33 @@ int main(int argc, char** argv)
             std::cerr << backend << " initial logical viewport mismatch: window=("
                       << window->get_width() << ',' << window->get_height() << ") canvas=("
                       << canvas.metrics().width << ',' << canvas.metrics().height << ")\n";
-            return 23;
+check(false, "unsatisfied scenario guard");
         }
 #ifdef _WIN32
         // Actual owner-window clipboard, not an application-local mock.
-        if (!window->supports_clipboard()) throw std::runtime_error("Win32 clipboard unavailable");
+        if (!window->supports_clipboard()) check(false, "%s", (std::string("Win32 clipboard unavailable")).c_str());
         const std::string clipboard_text = "gCanvas \xe4\xb8\xad\xf0\x9f\x98\x80";
         window->write_clipboard_text(clipboard_text, 1024U);
         if (window->read_clipboard_text(1024U) != clipboard_text)
-            throw std::runtime_error("native clipboard Unicode round trip failed");
+            check(false, "%s", (std::string("native clipboard Unicode round trip failed")).c_str());
         bool bounded = false;
         try { (void)window->read_clipboard_text(1U); }
         catch (const std::length_error&) { bounded = true; }
-        if (!bounded) throw std::runtime_error("native clipboard read exceeded bound");
+        if (!bounded) check(false, "%s", (std::string("native clipboard read exceeded bound")).c_str());
         window->write_clipboard_text("", 1024U);
         if (!window->read_clipboard_text(1024U).empty())
-            throw std::runtime_error("native clipboard empty read returned stale text");
+            check(false, "%s", (std::string("native clipboard empty read returned stale text")).c_str());
         if (!window->supports_pointer_capture())
         {
             std::cerr << "Win32 window did not report native pointer capture support\n";
-            return 18;
+check(false, "unsatisfied scenario guard");
         }
         window->set_pointer_capture(true);
         window->set_pointer_capture(true);
         if (!window->has_pointer_capture())
         {
             std::cerr << "Win32 window did not acquire native pointer capture\n";
-            return 19;
+check(false, "unsatisfied scenario guard");
         }
 
         bool observed_focus_loss = false;
@@ -1245,12 +1247,12 @@ int main(int argc, char** argv)
         if (!observed_focus_loss || !capture_released_before_focus_listener)
         {
             std::cerr << "Win32 focus loss did not release native capture before notification\n";
-            return 27;
+check(false, "unsatisfied scenario guard");
         }
         if (window->has_pointer_capture())
         {
             std::cerr << "Win32 focus loss retained native pointer capture\n";
-            return 28;
+check(false, "unsatisfied scenario guard");
         }
 
         window->set_pointer_capture(false);
@@ -1258,7 +1260,7 @@ int main(int argc, char** argv)
         if (window->has_pointer_capture())
         {
             std::cerr << "Win32 window did not release native pointer capture\n";
-            return 20;
+check(false, "unsatisfied scenario guard");
         }
 #else
 #ifdef GCANVAS_HAS_X11
@@ -1270,7 +1272,7 @@ int main(int argc, char** argv)
         if (window->supports_pointer_capture())
         {
             std::cerr << "unsupported platform reported native pointer capture support\n";
-            return 18;
+check(false, "unsatisfied scenario guard");
         }
         bool capture_rejected = false;
         try
@@ -1284,7 +1286,7 @@ int main(int argc, char** argv)
         if (!capture_rejected)
         {
             std::cerr << "unsupported platform accepted native pointer capture\n";
-            return 19;
+check(false, "unsatisfied scenario guard");
         }
         }
 #endif
@@ -1292,7 +1294,7 @@ int main(int argc, char** argv)
                                gcanvas::color(231, 76, 60, 255)))
         {
             std::cerr << backend << " initial pixel readback mismatch\n";
-            return 3;
+check(false, "unsatisfied scenario guard");
         }
 
         // Exercise the real native cursor provider on the existing Window.
@@ -1302,45 +1304,45 @@ int main(int argc, char** argv)
         window->set_cursor(gcanvas::IBEAM_CURSOR);
         const auto text_cursor = cursor_owner._default_cursors.at(gcanvas::IBEAM_CURSOR);
         if (!text_cursor)
-            throw std::runtime_error("first standard cursor creation failed");
+            check(false, "%s", (std::string("first standard cursor creation failed")).c_str());
         window->set_cursor(gcanvas::IBEAM_CURSOR);
         if (cursor_owner._default_cursors.at(gcanvas::IBEAM_CURSOR) != text_cursor ||
             cursor_owner._default_cursors.size() != 1U)
-            throw std::runtime_error("standard cursor was recreated");
+            check(false, "%s", (std::string("standard cursor was recreated")).c_str());
 
         // The old code always read 16x16 pixels even for smaller images.
         gcanvas::Cursor custom{8, 12, 3, 5, std::vector<std::uint8_t>(8U * 12U * 4U, 255U)};
         window->set_cursor(custom);
         const auto previous = cursor_owner._custom_cursor;
-        if (!previous) throw std::runtime_error("custom native cursor creation failed");
+        if (!previous) check(false, "%s", (std::string("custom native cursor creation failed")).c_str());
         custom.pixels.pop_back();
         bool invalid_extent = false;
         try { window->set_cursor(custom); }
         catch (const std::invalid_argument&) { invalid_extent = true; }
         if (!invalid_extent || cursor_owner._custom_cursor != previous)
-            throw std::runtime_error("invalid cursor image changed native ownership");
+            check(false, "%s", (std::string("invalid cursor image changed native ownership")).c_str());
         custom.pixels.push_back(255U);
         custom.hot_x = 8;
         bool invalid_hotspot = false;
         try { window->set_cursor(custom); }
         catch (const std::invalid_argument&) { invalid_hotspot = true; }
         if (!invalid_hotspot || cursor_owner._custom_cursor != previous)
-            throw std::runtime_error("invalid cursor hotspot changed native ownership");
+            check(false, "%s", (std::string("invalid cursor hotspot changed native ownership")).c_str());
         custom.hot_x = 2;
         window->set_cursor(custom);
         if (!cursor_owner._custom_cursor || cursor_owner._custom_cursor == previous)
-            throw std::runtime_error("replacement cursor did not replace its native handle");
+            check(false, "%s", (std::string("replacement cursor did not replace its native handle")).c_str());
         window->set_cursor(gcanvas::ARROW_CURSOR);
         if (cursor_owner._custom_cursor || !cursor_owner._default_cursors.at(gcanvas::ARROW_CURSOR) ||
             cursor_owner._default_cursors.at(gcanvas::IBEAM_CURSOR) != text_cursor)
-            throw std::runtime_error("standard selection did not retire the custom cursor");
+            check(false, "%s", (std::string("standard selection did not retire the custom cursor")).c_str());
 
 #if defined(GCANVAS_TEST_OPENGL) || defined(GCANVAS_HAS_X11)
         // Exercise the production key callback with a real GLFW layout query.
         // A second listener's native query must not invalidate the first event.
         const int scan = glfwGetKeyScancode(GLFW_KEY_A);
         const char* layout_name = glfwGetKeyName(GLFW_KEY_A, scan);
-        if (!layout_name) throw std::runtime_error("printable native layout key unavailable");
+        if (!layout_name) check(false, "%s", (std::string("printable native layout key unavailable")).c_str());
         const std::string expected_name(layout_name);
         std::optional<gcanvas::key_event> received_key;
         int text_events = 0;
@@ -1357,7 +1359,7 @@ int main(int argc, char** argv)
         window->poll_events();
         if (!received_key || received_key->key != gcanvas::KEY_A ||
             received_key->scancode != scan || received_key->key_name != expected_name || text_events != 0)
-            throw std::runtime_error("native layout key identity or text separation failed");
+            check(false, "%s", (std::string("native layout key identity or text separation failed")).c_str());
 #ifdef GCANVAS_HAS_X11
         if (glfwGetPlatform() == GLFW_PLATFORM_X11)
         {
@@ -1367,20 +1369,20 @@ int main(int argc, char** argv)
             Display* display = glfwGetX11Display();
             XkbStateRec state{};
             if (XkbGetState(display, XkbUseCoreKbd, &state) != Success)
-                throw std::runtime_error("native XKB state unavailable");
+                check(false, "%s", (std::string("native XKB state unavailable")).c_str());
             unsigned int remaining = 0;
             KeySym sym = NoSymbol;
             if (!XkbLookupKeySym(display, static_cast<::KeyCode>(scan),
                                  XkbBuildCoreState(ShiftMask, state.group),
                                  &remaining, &sym))
-                throw std::runtime_error("native XKB printable key unavailable");
+                check(false, "%s", (std::string("native XKB printable key unavailable")).c_str());
             char expected_shifted[8]{};
             if (xkb_keysym_to_utf8(static_cast<xkb_keysym_t>(sym),
                                    expected_shifted, sizeof(expected_shifted)) <= 1)
-                throw std::runtime_error("native XKB shifted name unavailable");
+                check(false, "%s", (std::string("native XKB shifted name unavailable")).c_str());
 
             if (received_key->shifted_key_name != expected_shifted)
-                throw std::runtime_error("XKB shifted press identity mismatch");
+                check(false, "%s", (std::string("XKB shifted press identity mismatch")).c_str());
             for (const int phase : {GLFW_REPEAT, GLFW_RELEASE})
             {
                 gcanvas::key_callback(cursor_owner._glfw_window, GLFW_KEY_A, scan, phase,
@@ -1388,19 +1390,19 @@ int main(int argc, char** argv)
                 window->poll_events();
                 if (!received_key || received_key->shifted_key_name != expected_shifted ||
                     received_key->action != static_cast<gcanvas::input_action>(phase))
-                    throw std::runtime_error("XKB shifted repeat/release identity mismatch");
+                    check(false, "%s", (std::string("XKB shifted repeat/release identity mismatch")).c_str());
             }
             const int function_scan = glfwGetKeyScancode(GLFW_KEY_F1);
             gcanvas::key_callback(cursor_owner._glfw_window, GLFW_KEY_F1, function_scan, GLFW_PRESS, 0);
             window->poll_events();
             if (!received_key || received_key->key != gcanvas::KEY_F1 ||
                 !received_key->shifted_key_name.empty() || text_events != 0)
-                throw std::runtime_error("XKB nonprintable key or text separation mismatch");
+                check(false, "%s", (std::string("XKB nonprintable key or text separation mismatch")).c_str());
             XkbStateRec after{};
             if (XkbGetState(display, XkbUseCoreKbd, &after) != Success ||
                 after.group != state.group || after.mods != state.mods ||
                 after.locked_mods != state.locked_mods)
-                throw std::runtime_error("XKB identity query modified native keyboard state");
+                check(false, "%s", (std::string("XKB identity query modified native keyboard state")).c_str());
         }
 #endif
         query_key.reset();
@@ -1417,7 +1419,7 @@ int main(int argc, char** argv)
                                gcanvas::color(155, 89, 182, 255)))
         {
             std::cerr << backend << " did not recover from idle frame calls\n";
-            return 10;
+check(false, "unsatisfied scenario guard");
         }
 #if defined(GCANVAS_ENABLE_SHADER_RUNTIME)
         gcanvas::test::MaterialPixelCases material_cases(canvas);
@@ -1441,14 +1443,14 @@ int main(int argc, char** argv)
         if (!rejected_negative_framebuffer)
         {
             std::cerr << backend << " accepted a negative framebuffer extent\n";
-            return 22;
+check(false, "unsatisfied scenario guard");
         }
 
         if (!verify_zero_framebuffer_discards_commands(
                 *window, canvas, backend, window->get_width(), window->get_height()))
         {
             std::cerr << backend << " retained commands while its framebuffer was empty\n";
-            return 21;
+check(false, "unsatisfied scenario guard");
         }
 
         if (backend == "vulkan")
@@ -1470,7 +1472,7 @@ int main(int argc, char** argv)
                                    gcanvas::color(142, 68, 173, 255)))
             {
                 std::cerr << "vulkan frame-ring reuse corrupted the next frame\n";
-                return 17;
+check(false, "unsatisfied scenario guard");
             }
         }
 
@@ -1497,12 +1499,12 @@ int main(int argc, char** argv)
         if (!deferred_resize_failure)
         {
             std::cerr << backend << " did not defer a native callback failure\n";
-            return 25;
+check(false, "unsatisfied scenario guard");
         }
         if (callback_after_failure_calls != 0)
         {
             std::cerr << backend << " dispatched callbacks after a native callback failure\n";
-            return 26;
+check(false, "unsatisfied scenario guard");
         }
 
         constexpr int resized_width = 96;
@@ -1520,7 +1522,7 @@ int main(int argc, char** argv)
                       << (observed_resize ? observed_resize->height : -1) << ") window=("
                       << window->get_width() << ',' << window->get_height() << ") canvas=("
                       << canvas.metrics().width << ',' << canvas.metrics().height << ")\n";
-            return 24;
+check(false, "unsatisfied scenario guard");
         }
         const int actual_width = canvas.get_width();
         const int actual_height = canvas.get_height();
@@ -1528,7 +1530,7 @@ int main(int argc, char** argv)
                                gcanvas::color(46, 204, 113, 255)))
         {
             std::cerr << backend << " resized pixel readback mismatch\n";
-            return 4;
+check(false, "unsatisfied scenario guard");
         }
 #if defined(GCANVAS_ENABLE_SHADER_RUNTIME)
         material_cases.verify_after_resize();
@@ -1545,13 +1547,12 @@ int main(int argc, char** argv)
         if (!verify_path_features(canvas, backend, actual_width, actual_height))
         {
             std::cerr << backend << " path/gradient/transform pixel mismatch\n";
-            return 5;
+check(false, "unsatisfied scenario guard");
         }
 
         verify_prepared_paths(canvas, backend, actual_width, actual_height);
 
-        if (!render_affine_text_and_verify(canvas, backend, actual_width, actual_height))
-            return 15;
+        check(!(!render_affine_text_and_verify(canvas, backend, actual_width, actual_height)));
 
         std::array<std::uint8_t, 16> image_pixels = {231, 76, 60, 255, 52, 152, 219, 255,
                                                      231, 76, 60, 255, 52, 152, 219, 255};
@@ -1567,7 +1568,7 @@ int main(int argc, char** argv)
         if (!rejected_short_span)
         {
             std::cerr << backend << " accepted a short image span\n";
-            return 6;
+check(false, "unsatisfied scenario guard");
         }
 
         gcanvas::Image& image =
@@ -1595,7 +1596,7 @@ int main(int argc, char** argv)
         if (!pattern_ok)
         {
             std::cerr << backend << " image pattern pixel mismatch\n";
-            return 7;
+check(false, "unsatisfied scenario guard");
         }
         image_pixels = {52, 152, 219, 255, 52, 152, 219, 255, 52, 152, 219, 255, 52, 152, 219, 255};
         image.update_data(image_pixels.data(), image_pixels.size());
@@ -1603,24 +1604,18 @@ int main(int argc, char** argv)
                                      gcanvas::color(52, 152, 219, 255)))
         {
             std::cerr << backend << " dynamic image pixel mismatch\n";
-            return 8;
+check(false, "unsatisfied scenario guard");
         }
 
         if (!render_affine_image_and_verify(canvas, image, backend, actual_width, actual_height))
         {
             std::cerr << backend << " affine image pixel mismatch\n";
-            return 14;
+check(false, "unsatisfied scenario guard");
         }
 
-        if (!verify_alpha_features(canvas, image, backend, actual_width, actual_height))
-        {
-            return 13;
-        }
+        check(!(!verify_alpha_features(canvas, image, backend, actual_width, actual_height)));
 
-        if (!verify_shadow_features(canvas, backend, actual_width, actual_height))
-        {
-            return 16;
-        }
+        check(!(!verify_shadow_features(canvas, backend, actual_width, actual_height)));
 
         image_pixels = {241, 196, 15, 255, 241, 196, 15, 255, 241, 196, 15, 255, 241, 196, 15, 255};
         image.update_data(image_pixels.data(), image_pixels.size());
@@ -1628,7 +1623,7 @@ int main(int argc, char** argv)
                                      gcanvas::color(241, 196, 15, 255)))
         {
             std::cerr << backend << " updated image pixel mismatch\n";
-            return 9;
+check(false, "unsatisfied scenario guard");
         }
 
 #if defined(GCANVAS_ENABLE_SHADER_RUNTIME)
@@ -1648,7 +1643,7 @@ int main(int argc, char** argv)
             try { canvas.begin_layer(0.5f); }
             catch (const std::logic_error&) { layer_rejected = true; }
             if (!layer_rejected)
-                throw std::runtime_error("Vulkan layer accepted without Shader/Material");
+                check(false, "%s", (std::string("Vulkan layer accepted without Shader/Material")).c_str());
 #endif
 #if defined(GCANVAS_TEST_VULKAN)
             gcanvas::test::verify_vulkan_capture_pixels();
@@ -1671,7 +1666,7 @@ int main(int argc, char** argv)
                 if ((framebuffer_width == previous_width && framebuffer_height == previous_height) ||
                     variable.get_width() != framebuffer_width ||
                     variable.get_height() != framebuffer_height)
-                    throw std::runtime_error("managed Gaussian17 resize did not publish physical extent");
+                    check(false, "%s", (std::string("managed Gaussian17 resize did not publish physical extent")).c_str());
                 verify_managed_variable_gaussian(variable, asset);
             }
 #endif
@@ -1690,7 +1685,7 @@ int main(int argc, char** argv)
             if (!rejected_overflow)
             {
                 std::cerr << "vulkan accepted draw records beyond its GPU buffer capacity\n";
-                return 11;
+check(false, "unsatisfied scenario guard");
             }
         }
 #if defined(GCANVAS_TEST_OPENGL)
@@ -1718,11 +1713,36 @@ int main(int argc, char** argv)
             std::cout << "OpenGL borrowed FBO capture / legacy alpha pixels PASS\n";
         }
 #endif
-        return 0;
     }
     catch (const std::exception& error)
     {
         std::cerr << "GPU test failed: " << error.what() << '\n';
-        return 12;
+check(false, "unsatisfied scenario guard");
     }
+    }
+}
+
+
+int main(int argc, char** argv)
+{
+    char* filtered[64];
+    int count = 0;
+    filtered[count++] = argv[0];
+    for (int i = 1; i < argc && count < 63; ++i)
+    {
+        const std::string candidate = argv[i];
+        if (candidate == "opengl" || candidate == "vulkan")
+        {
+            g_backend = argv[i];
+            continue;
+        }
+        filtered[count++] = argv[i];
+    }
+    if (!g_backend)
+    {
+        std::fprintf(stderr, "usage: gcanvas_gpu_test <opengl|vulkan>\n");
+        return 2;
+    }
+    return ttest_main__(count, filtered, ttest_invoke_spec_cpp__, TT_USE_COLOR != 0,
+                        TT_USE_TAP != 0, TTEST_IS_ATTY__() != 0, TTEST_PRINT_TRACE_DEFAULT__);
 }

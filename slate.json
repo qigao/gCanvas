@@ -1,10 +1,12 @@
 {
-  "version": "0.0.11",
+  "version": "0.0.12",
   "include": ["slates/Platforms.json"],
+  "moduleFiles": ["tools/gcanvas-shaderc/module.json", "slates/TestDependencies.json"],
   "modules": ["gcanvas", "layout"],
-  "moduleFiles": ["tools/gcanvas-shaderc/module.json"],
   "env": [
     "GCANVAS_VCPKG_INSTALLED_DIR",
+    "GCANVAS_VCPKG_MINGW_INSTALLED_DIR",
+    "GCANVAS_VCPKG_MINGW_ARM64_INSTALLED_DIR",
     "GCANVAS_VCPKG_ROOT",
     "VSDEVCMD_BAT",
     "LLVM_MINGW_ROOT",
@@ -27,23 +29,55 @@
       "env": { "VCPKG_ROOT": "${envPath:GCANVAS_VCPKG_ROOT}" },
       "description": "Install the pinned gCanvas dependencies for the requested vcpkg triplet"
     },
+    "restore-mingw-dependencies": {
+      "program": "${envPath:GCANVAS_VCPKG_ROOT}/vcpkg${host:exe}",
+      "args": [
+        "install",
+        "--x-manifest-root=$root",
+        "--x-install-root=${envPath:GCANVAS_VCPKG_MINGW_INSTALLED_DIR}"
+      ],
+      "env": { "VCPKG_ROOT": "${envPath:GCANVAS_VCPKG_ROOT}" },
+      "description": "Install the pinned gCanvas dependencies for an llvm-mingw triplet into the MinGW install tree"
+    },
+    "restore-mingw-arm64-dependencies": {
+      "program": "${envPath:GCANVAS_VCPKG_ROOT}/vcpkg${host:exe}",
+      "args": [
+        "install",
+        "--triplet=qigao-arm64-windows-llvm-mingw",
+        "--x-manifest-root=$root",
+        "--x-install-root=${envPath:GCANVAS_VCPKG_MINGW_ARM64_INSTALLED_DIR}"
+      ],
+      "env": { "VCPKG_ROOT": "${envPath:GCANVAS_VCPKG_ROOT}" },
+      "description": "Install the pinned gCanvas dependencies into the Windows ARM64 MinGW install tree"
+    },
     "restore-shader-sdk": {
       "program": "python",
-      "args": ["$root/gcanvas/sdk/restore_shader_sdk.py", "$root/build/shader-sdk", "--host", "${host:rid}"],
-      "description": "Restore the SaltsBase SDK and CMeta sources for native shader builds"
+      "args": [
+        "-B",
+        "$root/gcanvas/sdk/restore_shader_sdk.py",
+        "$root/build",
+        "--host",
+        "${host:rid}"
+      ],
+      "description": "Restore shader dependencies for the host or an explicit --target profile"
     },
     "restore-slang": {
       "program": "python",
       "args": [
         "$root/tools/gcanvas-shaderc/restore_slang.py",
-        "--sdk", "$root/build/host-slang/${host:rid}",
-        "--archives", "$root/build/host-tool-archives"
+        "--sdk",
+        "$root/build/host-slang/${host:rid}",
+        "--archives",
+        "$root/build/host-tool-archives",
+        "--host",
+        "${host:rid}"
       ],
       "description": "Restore the pinned Slang compiler for the selected native host profile"
     }
   },
   "presets": {
     "optimized": {
+      "hidden": true,
       "cStd": "c11",
       "cxxStd": "c++17",
       "defines": { "NDEBUG": null },
@@ -54,7 +88,7 @@
         "runtimeLib": "dynamic"
       }
     },
-    "release": { "inherits": "optimized", "config": "release" },
+    "release": { "inherits": "optimized", "config": "release", "features": ["desktop"] },
     "release-msvc": {
       "inherits": "release",
       "targetPlatform": "windows-x64",
@@ -68,20 +102,26 @@
     },
     "shader-mingw": {
       "inherits": "release-mingw",
-      "config": "shader",
-      "toolchain": "llvm-mingw-shader-x64"
+      "features": ["shader"]
     },
-    "shader-vulkan-mingw": { "inherits": "shader-mingw", "config": "shader-vulkan" },
-    "shader-compiler": { "inherits": "release", "config": "shader-compiler" },
-    "shader-compiler-mingw": { "inherits": "shader-mingw", "config": "shader-compiler" },
-    "sdk": { "inherits": "release", "config": "sdk" },
-    "sdk-mingw": { "inherits": "release-mingw", "config": "sdk" },
-    "gpu": { "inherits": "release", "config": "gpu" },
-    "vulkan": { "inherits": "release", "config": "vulkan" },
-    "shader-vulkan": { "inherits": "vulkan", "config": "shader-vulkan" },
-    "svg": { "inherits": "release", "config": "svg" },
-    "gles": { "inherits": "release", "config": "gles" },
-    "shader-gles": { "inherits": "gles", "config": "shader-gles" },
+    "shader-vulkan-mingw": {
+      "inherits": "shader-mingw",
+      "features": ["vulkan", "gpu-test"]
+    },
+    "shader-compiler": { "inherits": "optimized", "config": "shader-compiler", "features": ["shader"] },
+    "shader-compiler-mingw": {
+      "inherits": "shader-compiler",
+      "targetPlatform": "windows-x64",
+      "toolchain": "llvm-mingw-x64"
+    },
+    "sdk": { "inherits": "release", "config": "sdk", "features": ["shader", "svg", "vulkan"] },
+    "sdk-mingw": { "inherits": "release-mingw", "config": "sdk", "features": ["shader", "svg", "vulkan"] },
+    "gpu": { "inherits": "release", "features": ["gpu-test"] },
+    "vulkan": { "inherits": "release", "features": ["vulkan", "gpu-test"] },
+    "shader-vulkan": { "inherits": "vulkan", "features": ["shader"] },
+    "svg": { "inherits": "optimized", "config": "release", "features": ["svg"] },
+    "gles": { "inherits": "optimized", "config": "release", "features": ["gles"] },
+    "shader-gles": { "inherits": "gles", "features": ["shader"] },
     "android-lifecycle": {
       "inherits": "shader-gles",
       "targetPlatform": "android-x64",

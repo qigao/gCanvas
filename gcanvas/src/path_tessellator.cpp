@@ -12,10 +12,10 @@ namespace gcanvas::detail
 {
     namespace
     {
-        constexpr float curve_tolerance = 0.25f;
+        constexpr float curve_tolerance = 0.10f;
         constexpr int maximum_curve_depth = 10;
         constexpr std::size_t maximum_flattened_points = Path::max_commands * 8U;
-        constexpr int round_join_segments = 12;
+        constexpr int round_join_segments = 16;
         constexpr float two_pi = 6.28318530717958647692f;
 
         struct Contour

@@ -9,6 +9,7 @@
 #include <cmath>
 #include <type_traits>
 #include <utility>
+#include "tinytest.hpp"
 
 template <typename T, typename = void>
 struct has_destroy : std::false_type
@@ -376,7 +377,7 @@ void verify_font_atlas_packing()
         {
             return;
         }
-        throw std::runtime_error("out-of-bounds glyph was admitted to the atlas");
+        check(false, "%s", (std::string("out-of-bounds glyph was admitted to the atlas")).c_str());
     };
 
     require_rejection(25, 1);
@@ -388,67 +389,44 @@ void verify_font_atlas_packing()
     const auto wrapped = packer.place(24, 9);
     if (tall.x != 4 || tall.y != 4 || short_glyph.x != 17 || short_glyph.y != 4 ||
         wrapped.x != 4 || wrapped.y != 19)
-        throw std::runtime_error("atlas packing lost row height or placement after rejection");
+        check(false, "%s", (std::string("atlas packing lost row height or placement after rejection")).c_str());
     require_rejection(1, 1);
 }
 } // namespace
 
-int main()
-{
+suite("gcanvas contract") {
+    it("holds the public API contract") {
+
     verify_font_atlas_packing();
-    if (!verify_layer_effect_plan())
-        return 8;
-    if (!verify_layer_regions())
-        return 9;
-    if (!verify_glyph_placement())
-        return 10;
+    check(!(!verify_layer_effect_plan()));
+    check(!(!verify_layer_regions()));
+    check(!(!verify_glyph_placement()));
     gcanvas::WindowConfig config{};
     gcanvas::ResourceLimits limits{};
-    if (config.backend != gcanvas::Backend::OpenGL)
-    {
-        return 1;
-    }
-    if (gcanvas::Backend::OpenGL == gcanvas::Backend::OpenGLES ||
+    check(!(config.backend != gcanvas::Backend::OpenGL));
+    check(!(gcanvas::Backend::OpenGL == gcanvas::Backend::OpenGLES ||
         gcanvas::Backend::OpenGL == gcanvas::Backend::Vulkan ||
-        gcanvas::Backend::OpenGLES == gcanvas::Backend::Vulkan)
-    {
-        return 2;
-    }
-    if (limits.max_images != 256 || limits.max_fonts != 32 || limits.max_path_surfaces != 16 ||
+        gcanvas::Backend::OpenGLES == gcanvas::Backend::Vulkan));
+    check(!(limits.max_images != 256 || limits.max_fonts != 32 || limits.max_path_surfaces != 16 ||
         limits.max_path_surface_pixels != 4096U * 4096U || limits.max_path_mesh_quads != 262144U ||
         limits.path_paint_texture_size != 256U || limits.max_clip_vertices != 64U ||
         limits.max_shadow_samples != 25U || limits.max_blur_samples != 25U ||
-        limits.max_blur_commands != 65536U)
-    {
-        return 3;
-    }
+        limits.max_blur_commands != 65536U));
     const gcanvas::Path path =
         gcanvas::Path::from_svg("M1 2 L3 4 h5 v6 q1 2 3 4 c1 2 3 4 5 6 a4 3 30 0 1 10 8 z");
-    if (path.empty() || path.commands().size() < 8U)
-    {
-        return 4;
-    }
+    check(!(path.empty() || path.commands().size() < 8U));
     const gcanvas::Transform transform = gcanvas::Transform::translation(4.0f, 5.0f) *
                                          gcanvas::Transform::rotation(0.5f) *
                                          gcanvas::Transform::scaling(2.0f, 3.0f);
     gcanvas::Transform inverse;
-    if (!transform.invert(inverse))
-    {
-        return 5;
-    }
+    check(!(!transform.invert(inverse)));
     float x = 0.0f, y = 0.0f, restored_x = 0.0f, restored_y = 0.0f;
     transform.map(7.0f, 9.0f, x, y);
     inverse.map(x, y, restored_x, restored_y);
-    if (std::fabs(restored_x - 7.0f) > 0.001f || std::fabs(restored_y - 9.0f) > 0.001f)
-    {
-        return 6;
-    }
+    check(!(std::fabs(restored_x - 7.0f) > 0.001f || std::fabs(restored_y - 9.0f) > 0.001f));
     const auto gradient = gcanvas::Paint::linear_gradient(
         0.0f, 0.0f, 10.0f, 0.0f,
         {{1.0f, gcanvas::color(0, 0, 255)}, {0.0f, gcanvas::color(255, 0, 0)}});
-    if (gradient.stops().front().offset != 0.0f || gradient.stops().back().offset != 1.0f)
-    {
-        return 7;
+    check(!(gradient.stops().front().offset != 0.0f || gradient.stops().back().offset != 1.0f));
     }
-    return 0;
 }

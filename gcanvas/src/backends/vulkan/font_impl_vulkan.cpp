@@ -27,11 +27,31 @@ namespace gcanvas
         if (!_loaded)
             return;
 
+        sync_atlas_image_pixels();
         auto* iiv = static_cast<ImageImplVulkan*>(_texture_atlas.get());
         iiv->upload(commandPool, queue);
         release_atlas_pixels();
+        clear_dirty_atlas();
 
         _uploaded = true;
+    }
+
+    void FontImplVulkan::sync_atlas(const VkCommandPool& commandPool, const VkQueue& queue)
+    {
+        if (!_loaded)
+            return;
+        if (!_uploaded)
+        {
+            upload(commandPool, queue);
+            return;
+        }
+        if (!has_dirty_atlas())
+            return;
+
+        sync_atlas_image_pixels();
+        auto* iiv = static_cast<ImageImplVulkan*>(_texture_atlas.get());
+        iiv->upload_update(commandPool, queue);
+        clear_dirty_atlas();
     }
 
     std::unique_ptr<Image> FontImplVulkan::create_atlas(int width, int height, int components,

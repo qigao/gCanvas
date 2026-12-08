@@ -1,18 +1,16 @@
 #include "graphlayout/topology.h"
+#include "tinytest.hpp"
 
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdlib>
-#include <iostream>
 #include <stdexcept>
 #include <string>
 #include <vector>
 
 using namespace graphlayout;
 namespace {
-void check(bool ok, const char* text){if(!ok)throw std::runtime_error(text);}
-void same(double a,double b,const char* text){if(a!=b)throw std::runtime_error(text);}
 
 struct Fixture { Graph g; Layout l; std::vector<RouteRequest> ports; Routes routes; };
 
@@ -37,7 +35,7 @@ Fixture quad(bool crossed){
 TopologySignature audited(const Fixture& f){
     TopologySignature s;
     auto st=audit_topology(f.g,f.l,f.ports,f.routes,s);
-    if(!st)throw std::runtime_error("audit failed: "+st.message);
+    if(!st)check(false, "%s", (std::string("audit failed: "+st.message)).c_str());
     return s;
 }
 
@@ -81,7 +79,7 @@ void transform_cancellation(Fixture& f, double scale, std::size_t variant){
             case Side::East:port->side=Side::South;break;
             case Side::West:port->side=Side::North;break;
             case Side::North:port->side=Side::West;break;
-            default:throw std::runtime_error("unexpected cancellation fixture side");
+            default: throw std::runtime_error("unexpected cancellation fixture side");
             }
         }
         if(variant&2) {
@@ -110,7 +108,7 @@ void run(){
             TopologyOptions options;options.coordinate_limit=1e12;options.orientation_epsilon=0;
             TopologySignature signature;
             const auto status=audit_topology(f.g,f.l,f.ports,f.routes,signature,options);
-            if(!status)throw std::runtime_error("cancellation-scale routes: "+status.message);
+            if(!status)check(false, "%s", (std::string("cancellation-scale routes: "+status.message)).c_str());
             check(signature.crossing_count==(crossing ? 1u : 0u),
                   "nonzero determinants distinguish disjoint routes from proper crossings");
             if(crossing) {
@@ -129,7 +127,7 @@ void run(){
                 Layout moved;Routes paths;TopologyReport report;
                 const auto movement=move_topology_preserving(f.g,f.l,f.ports,f.routes,desired,
                                                              moved,paths,options,&report);
-                if(!movement)throw std::runtime_error("rigid cancellation-scale movement: "+movement.message);
+                if(!movement)check(false, "%s", (std::string("rigid cancellation-scale movement: "+movement.message)).c_str());
                 check(report.accepted_fraction==1 && report.baseline_crossings==signature.crossing_count &&
                       moved.nodes.size()==f.l.nodes.size() && paths.edges.size()==f.routes.edges.size(),
                       "audited cancellation-scale baselines enter stationary and rigid continuation");
@@ -199,10 +197,10 @@ void run(){
         Layout moved;Routes paths;TopologyReport report;
         const auto st=move_topology_preserving(f.g,f.l,f.ports,f.routes,desired,moved,paths,{},&report);
         check(static_cast<bool>(st),"uniform translation preserves signed crossing");
-        same(report.accepted_fraction,1,"full uniform translation accepted");
+        check_equal(report.accepted_fraction, 1);
         check(report.baseline_crossings==1 && report.sampled_frames>=1,"crossing audit report");
-        same(paths.edges[0].points.front().y,30,"anchor follows source node");
-        same(moved.nodes[0].y,25,"node translated fully");
+        check_equal(paths.edges[0].points.front().y, 30);
+        check_equal(moved.nodes[0].y, 25);
         TopologySignature inspected;
         const auto after=audit_topology(f.g,moved,f.ports,paths,inspected);
         check(static_cast<bool>(after),"auditor accepts moved crossing");
@@ -284,7 +282,7 @@ void run(){
             Layout accepted;Routes warped;TopologyReport report;
             const auto st=move_topology_preserving(f.g,f.l,f.ports,f.routes,target,
                                                    accepted,warped,{},&report);
-            if(!st)throw std::runtime_error("deterministic topology family: "+st.message);
+            if(!st)check(false, "%s", (std::string("deterministic topology family: "+st.message)).c_str());
             check(report.accepted_fraction>0 && report.accepted_fraction<=1,
                   "family must return a positive bounded movement fraction");
             const auto after=audited({f.g,accepted,f.ports,warped});
@@ -411,5 +409,8 @@ void run(){
     }
 }
 }
-int main(){try{run();std::cout<<"topology: all checks passed\n";return EXIT_SUCCESS;}
-catch(const std::exception& e){std::cerr<<"topology: "<<e.what()<<'\n';return EXIT_FAILURE;}}
+suite("graphlayout topology") {
+    it("rounds and measures node topology") {
+run();
+    }
+}

@@ -23,7 +23,7 @@ jobs:
           - runner: windows-2025
             profile: windows-llvm-mingw-x64
             triplet: qigao-x64-windows-llvm-mingw
-            preset: release-mingw
+            preset: shader-mingw
             slate: windows-x64
           - runner: ubuntu-24.04
             profile: linux-clang-x64
@@ -148,12 +148,20 @@ jobs:
       - name: Restore pinned desktop dependencies
         run: |
           $env:GCANVAS_VCPKG_ROOT = $env:VCPKG_ROOT
-          $env:GCANVAS_VCPKG_INSTALLED_DIR = "$env:GITHUB_WORKSPACE/build/sdk-dependencies".Replace('\','/')
           "GCANVAS_VCPKG_ROOT=$env:GCANVAS_VCPKG_ROOT" >> $env:GITHUB_ENV
-          "GCANVAS_VCPKG_INSTALLED_DIR=$env:GCANVAS_VCPKG_INSTALLED_DIR" >> $env:GITHUB_ENV
-          slate exec restore-dependencies -- --triplet $env:SDK_TRIPLET --host-triplet $env:SDK_TRIPLET --x-feature=vulkan --x-feature=svg --x-feature=shader
+          $installed = "$env:GITHUB_WORKSPACE/build/sdk-dependencies".Replace('\','/')
+          $restoreTool = if ($env:RUNNER_OS -eq 'Windows') {
+            $env:GCANVAS_VCPKG_MINGW_INSTALLED_DIR = $installed
+            "GCANVAS_VCPKG_MINGW_INSTALLED_DIR=$installed" >> $env:GITHUB_ENV
+            'restore-mingw-dependencies'
+          } else {
+            $env:GCANVAS_VCPKG_INSTALLED_DIR = $installed
+            "GCANVAS_VCPKG_INSTALLED_DIR=$installed" >> $env:GITHUB_ENV
+            'restore-dependencies'
+          }
+          slate exec $restoreTool -- --triplet $env:SDK_TRIPLET --host-triplet $env:SDK_TRIPLET --x-feature=vulkan --x-feature=svg --x-feature=shader
           if ($LASTEXITCODE -ne 0) { throw 'vcpkg dependency restore failed' }
-          python -B gcanvas/sdk/restore_desktop_shader.py "build/desktop-shader-sdk/$env:SLATE_PROFILE" --profile $env:SDK_PROFILE
+          slate exec restore-shader-sdk -- --target $env:SDK_PROFILE
           if ($LASTEXITCODE -ne 0) { throw 'Shader SDK dependency restore failed' }
           if ($env:RUNNER_OS -eq 'Windows') {
             if (-not $env:PKG_CONFIG -or -not (Test-Path -LiteralPath $env:PKG_CONFIG -PathType Leaf)) {
@@ -164,7 +172,7 @@ jobs:
               Copy-Item -LiteralPath $env:PKG_CONFIG -Destination (Join-Path $pkgDir 'pkgconf.exe')
             }
             $pkgDir >> $env:GITHUB_PATH
-            "$env:GCANVAS_VCPKG_INSTALLED_DIR/$env:SDK_TRIPLET/bin" >> $env:GITHUB_PATH
+            "$installed/$env:SDK_TRIPLET/bin" >> $env:GITHUB_PATH
           }
 
       - name: Build and run native gCanvas tests
@@ -192,17 +200,18 @@ jobs:
       - name: Package and verify the relocated SDK
         run: |
           $preset = if ($env:RUNNER_OS -eq 'Windows') { 'sdk-mingw' } else { 'sdk' }
+          $installed = if ($env:RUNNER_OS -eq 'Windows') { $env:GCANVAS_VCPKG_MINGW_INSTALLED_DIR } else { $env:GCANVAS_VCPKG_INSTALLED_DIR }
           slate test --preset $preset --build-dir build/sdk-export --filter gcanvas_shader_model
           if ($LASTEXITCODE -ne 0) { throw 'Desktop shader runtime tests failed' }
-          python -B gcanvas/sdk/package.py --preset $preset --build build/sdk-export --stage build/sdk-stage --installed $env:GCANVAS_VCPKG_INSTALLED_DIR --profile $env:SDK_PROFILE --triplet $env:SDK_TRIPLET --cxx $env:CXX --output build/sdk-dist
+          python -B gcanvas/sdk/package.py --preset $preset --build build/sdk-export --stage build/sdk-stage --installed $installed --profile $env:SDK_PROFILE --triplet $env:SDK_TRIPLET --cxx $env:CXX --output build/sdk-dist
           if ($LASTEXITCODE -ne 0) { throw 'SDK packaging failed' }
           $archive = (Get-ChildItem -LiteralPath build/sdk-dist -Filter '*.tar').FullName
           slate fs unpack $archive build/sdk-relocated
           if ($LASTEXITCODE -ne 0) { throw 'SDK relocation failed' }
           $env:GCANVAS_SDK_ROOT = (Resolve-Path -LiteralPath build/sdk-relocated).Path
-          $env:GCANVAS_SHADER_INPUT_ROOT = (Resolve-Path -LiteralPath "build/desktop-shader-sdk/$env:SLATE_PROFILE").Path
+          $env:GCANVAS_SHADER_INPUT_ROOT = (Resolve-Path -LiteralPath "build/desktop-shader-sdk/$env:SDK_PROFILE").Path
           if ($env:RUNNER_OS -eq 'Windows') {
-            $vcpkgBin = "$env:GCANVAS_VCPKG_INSTALLED_DIR/$env:SDK_TRIPLET/bin"
+            $vcpkgBin = "$installed/$env:SDK_TRIPLET/bin"
             $env:PATH = ($env:PATH.Split(';') | Where-Object { $_.Replace('\','/') -ne $vcpkgBin }) -join ';'
           }
           slate test --root gcanvas/sdk/verify --preset $preset --build-dir "$env:GITHUB_WORKSPACE/build/sdk-link-check"

@@ -1,5 +1,7 @@
 #pragma once
 
+#include "tinytest.hpp"
+
 #include <gcanvas/context.hpp>
 #include <gcanvas/shader_assets.hpp>
 #include <array>
@@ -15,12 +17,12 @@ void verify_variable_gaussian_frames(Context& canvas, const ShaderAsset& asset,
                                      Render render, Expect expect)
 {
     if (!canvas.layer_limits().gaussian17)
-        throw std::runtime_error("Variable Gaussian capability missing");
+        check(false, "%s", (std::string("Variable Gaussian capability missing")).c_str());
     const auto reject = [&](const ShaderAsset& candidate, int radius, double sigma) {
         bool denied = false;
         try { canvas.begin_gaussian_layer(1.0f, candidate, radius, sigma); }
         catch (const std::invalid_argument&) { denied = true; }
-        if (!denied) throw std::runtime_error("Invalid variable Gaussian accepted");
+        if (!denied) check(false, "%s", (std::string("Invalid variable Gaussian accepted")).c_str());
     };
     reject(shader::gaussian5_asset(), 2, 1.0);
     reject(asset, -1, 1.0);
@@ -40,7 +42,7 @@ void verify_variable_gaussian_frames(Context& canvas, const ShaderAsset& asset,
     bool budget_rejected = false;
     try { canvas.begin_gaussian_layer(1.0f, asset, 0, 1.0); }
     catch (const std::length_error&) { budget_rejected = true; }
-    if (!budget_rejected) throw std::runtime_error("Variable Gaussian worst-case work not enforced");
+    if (!budget_rejected) check(false, "%s", (std::string("Variable Gaussian worst-case work not enforced")).c_str());
     const auto pixels = render();
     // Independent full-frame impulse oracle with RGBA8 rounding after each
     // axis. The disjoint footprints also detect stale or shared parameters.
@@ -208,7 +210,7 @@ template<class Render, class Expect>
 void verify_effect_chain_frames(Context& canvas, Render render, Expect expect)
 {
     if (canvas.layer_limits().max_effect_stages != kMaxLayerEffectStages)
-        throw std::runtime_error("Ordered effect chain capability missing");
+        check(false, "%s", (std::string("Ordered effect chain capability missing")).c_str());
     const auto& fixed = shader::gaussian5_asset();
     const auto& variable = shader::gaussian17_asset();
     const LayerEffectStage fixed_stage{LayerFilterAbi::Gaussian5, &fixed};
@@ -218,7 +220,7 @@ void verify_effect_chain_frames(Context& canvas, Render render, Expect expect)
         bool denied = false;
         try { canvas.begin_effect_layer(1.0f, stages, count); }
         catch (const std::invalid_argument&) { denied = true; }
-        if (!denied) throw std::runtime_error("Invalid effect chain admitted");
+        if (!denied) check(false, "%s", (std::string("Invalid effect chain admitted")).c_str());
     };
     reject(nullptr, 1U);
     reject(&fixed_stage, 0U);
@@ -234,12 +236,12 @@ void verify_effect_chain_frames(Context& canvas, Render render, Expect expect)
     bool capacity_denied = false;
     try { canvas.begin_effect_layer(1.0f, too_many, 5U); }
     catch (const std::length_error&) { capacity_denied = true; }
-    if (!capacity_denied) throw std::runtime_error("Effect stage capacity not enforced");
+    if (!capacity_denied) check(false, "%s", (std::string("Effect stage capacity not enforced")).c_str());
     const LayerEffectStage over_budget[] = {wide, narrow, wide};
     bool budget_denied = false;
     try { canvas.begin_effect_layer(1.0f, over_budget, 3U); }
     catch (const std::length_error&) { budget_denied = true; }
-    if (!budget_denied) throw std::runtime_error("Effect chain aggregate work not enforced");
+    if (!budget_denied) check(false, "%s", (std::string("Effect chain aggregate work not enforced")).c_str());
 
     const auto verify = [&](std::vector<LayerEffectStage> stages,
                             const std::vector<ReferenceGaussian>& reference, bool exhaust) {
@@ -254,7 +256,7 @@ void verify_effect_chain_frames(Context& canvas, Render render, Expect expect)
             bool denied = false;
             try { canvas.begin_layer(1.0f); }
             catch (const std::length_error&) { denied = true; }
-            if (!denied) throw std::runtime_error("Exact chain work budget not enforced");
+            if (!denied) check(false, "%s", (std::string("Exact chain work budget not enforced")).c_str());
         }
         const auto pixels = render();
         const auto expected = effect_chain_reference(reference.data(), reference.size(), .75);
@@ -263,7 +265,7 @@ void verify_effect_chain_frames(Context& canvas, Render render, Expect expect)
                 expect(pixels, x, y, expected[static_cast<std::size_t>(y * 32 + x)]);
         const auto limits = canvas.layer_limits();
         if (limits.retained_depth != 1U || limits.retained_scratch != 1U)
-            throw std::runtime_error("Effect chain did not reuse exactly one layer and scratch");
+            check(false, "%s", (std::string("Effect chain did not reuse exactly one layer and scratch")).c_str());
     };
     // Two variable stages at depth one fit exactly with one final composite.
     // Vulkan also charges the four attachment clears.
@@ -328,7 +330,7 @@ void verify_local_effect_frames(Create create, Reset reset, Submit submit, bool 
             bool nested_denied = false;
             try { canvas.begin_layer(1.0f); }
             catch (const std::logic_error&) { nested_denied = true; }
-            if (!nested_denied) throw std::runtime_error("Local profile admitted nested layer");
+            if (!nested_denied) check(false, "%s", (std::string("Local profile admitted nested layer")).c_str());
         }
         else
             canvas.begin_effect_layer(.75f, stages, 2U);
@@ -355,7 +357,7 @@ void verify_local_effect_frames(Create create, Reset reset, Submit submit, bool 
             bool sibling_denied = false;
             try { canvas.begin_local_effect_layer(1.0f, stages, 2U, s, out); }
             catch (const std::logic_error&) { sibling_denied = true; }
-            if (!sibling_denied) throw std::runtime_error("Local profile admitted sibling layer");
+            if (!sibling_denied) check(false, "%s", (std::string("Local profile admitted sibling layer")).c_str());
         }
         // Restored parent clip applies to this ordinary root draw.
         canvas.set_fill_color(color(255, 0, 255, 128));
@@ -377,7 +379,7 @@ void verify_local_effect_frames(Create create, Reset reset, Submit submit, bool 
         const auto offset = static_cast<std::size_t>(
             (bottom_up ? capture_extent - 1 - out.y0 : out.y0) * capture_extent + out.x0) * 4U;
         if (baseline[i][offset+3U] <= 3U)
-            throw std::runtime_error("Full reference has no halo contribution outside the source");
+            check(false, "%s", (std::string("Full reference has no halo contribution outside the source")).c_str());
     }
     reset();
 
@@ -388,31 +390,31 @@ void verify_local_effect_frames(Create create, Reset reset, Submit submit, bool 
     limits.max_layer_work_pixels = 43U * 196U;
     canvas = &create(limits);
     if (!canvas->layer_limits().local_effect_layers)
-        throw std::runtime_error("Local effect capability missing");
+        check(false, "%s", (std::string("Local effect capability missing")).c_str());
     if (!canvas->select_local_effect_layer(.75f, stages, 2U, cases[1].source, cases[1].output) ||
         canvas->layer_limits().retained_local_pixels != 0U)
-        throw std::runtime_error("Read-only local selection did not admit exact budget");
+        check(false, "%s", (std::string("Read-only local selection did not admit exact budget")).c_str());
     if (canvas->select_local_effect_layer(1.0f, stages, 2U, {0,0,32,32}, {0,0,32,32}))
-        throw std::runtime_error("Local selection admitted equally sized full target");
+        check(false, "%s", (std::string("Local selection admitted equally sized full target")).c_str());
     bool full_denied = false;
     try { canvas->begin_effect_layer(1.0f, stages, 2U); }
     catch (const std::length_error&) { full_denied = true; }
-    if (!full_denied) throw std::runtime_error("Tight local budget admitted full target");
+    if (!full_denied) check(false, "%s", (std::string("Tight local budget admitted full target")).c_str());
     bool empty_denied = false;
     try { canvas->begin_local_effect_layer(1.0f, stages, 2U, {0,0,1,1}, {31,31,32,32}); }
     catch (const std::invalid_argument&) { empty_denied = true; }
-    if (!empty_denied) throw std::runtime_error("Empty local contribution admitted");
+    if (!empty_denied) check(false, "%s", (std::string("Empty local contribution admitted")).c_str());
     for (std::size_t i = 0; i < baseline.size(); ++i)
     {
         const auto actual = render(*canvas, cases[i], true);
         if (actual.size() != baseline[i].size())
-            throw std::runtime_error("Local/full readback size mismatch");
+            check(false, "%s", (std::string("Local/full readback size mismatch")).c_str());
         for (std::size_t j = 0; j < actual.size(); ++j)
             if (std::abs(static_cast<int>(actual[j])-baseline[i][j]) > 2)
-                throw std::runtime_error("Local/full RGBA mismatch at case " +
-                    std::to_string(i) + " byte " + std::to_string(j));
+                check(false, "%s", (std::string("Local/full RGBA mismatch at case " +
+                    std::to_string(i) + " byte " + std::to_string(j))).c_str());
         if (canvas->layer_limits().retained_local_pixels != cases[i].retained_pixels)
-            throw std::runtime_error("Actual retained local layer/scratch pixel count mismatch");
+            check(false, "%s", (std::string("Actual retained local layer/scratch pixel count mismatch")).c_str());
     }
     reset();
     // Reject a one-pixel-short allocation or a one-work-pixel-short
@@ -426,15 +428,15 @@ void verify_local_effect_frames(Create create, Reset reset, Submit submit, bool 
         bool preflight_denied = false;
         try { static_cast<void>(canvas->select_local_effect_layer(1.0f, stages, 2U, cases[1].source, cases[1].output)); }
         catch (const std::length_error&) { preflight_denied = true; }
-        if (!preflight_denied) throw std::runtime_error("Read-only local preflight ignored budget");
+        if (!preflight_denied) check(false, "%s", (std::string("Read-only local preflight ignored budget")).c_str());
         bool denied = false;
         try { canvas->begin_local_effect_layer(1.0f, stages, 2U, cases[1].source, cases[1].output); }
         catch (const std::length_error&) { denied = true; }
-        if (!denied) throw std::runtime_error("Local target/work budget not enforced");
+        if (!denied) check(false, "%s", (std::string("Local target/work budget not enforced")).c_str());
         canvas->set_clear_color(color(0,0,0,0));
         static_cast<void>(submit(*canvas));
         if (canvas->layer_limits().retained_local_pixels != 0U)
-            throw std::runtime_error("Rejected local plan retained targets");
+            check(false, "%s", (std::string("Rejected local plan retained targets")).c_str());
         reset();
     }
 }

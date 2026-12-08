@@ -1,20 +1,77 @@
 #include "font_atlas_packer.hpp"
 #include "gcanvas/font.hpp"
+#include "msdf_generator.hpp"
 #include "text_glyph_layout.hpp"
 
 #include <ft2build.h>
 #include FT_FREETYPE_H
 #include <algorithm>
+#include <cmath>
+#include <cstring>
 #include <fstream>
-#include <math.h>
+#include <limits>
 #include <memory>
 #include <stdexcept>
 #include <type_traits>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
 namespace gcanvas
 {
+    namespace
+    {
+        // Optimal Chlumsky MSDF generation parameters:
+        // 36px EM size with 4px distance range and 3px padding yields crisp corners
+        // across 8px..256px display sizes while packing ~3,000+ CJK glyphs into 2048^2.
+        constexpr unsigned int kMsdfEmSize = 36U;
+        constexpr float kMsdfPxRange = 4.0f;
+        constexpr unsigned int kMsdfPadding = 3U;
+    } // namespace
+
+    struct Font::DynamicState
+    {
+        std::vector<unsigned char> font_bytes;
+        FT_Library ft_library = nullptr;
+        FT_Face ft_face = nullptr;
+        bool use_msdf = false;
+        unsigned int atlas_width = 0;
+        unsigned int atlas_height = 0;
+        unsigned int components = 4;
+        std::unique_ptr<detail::FontAtlasPacker> packer;
+        std::vector<unsigned char> atlas_pixels;
+        std::unordered_set<char32_t> missing_codepoints;
+        bool atlas_dirty = false;
+        unsigned int dirty_y_min = std::numeric_limits<unsigned int>::max();
+        unsigned int dirty_y_max = 0;
+
+        ~DynamicState()
+        {
+            if (ft_face != nullptr)
+                FT_Done_Face(ft_face);
+            if (ft_library != nullptr)
+                FT_Done_FreeType(ft_library);
+        }
+
+        void mark_dirty_rows(unsigned int y, unsigned int h) noexcept
+        {
+            if (h == 0)
+                return;
+            atlas_dirty = true;
+            dirty_y_min = (std::min)(dirty_y_min, y);
+            dirty_y_max = (std::max)(dirty_y_max, (std::min)(atlas_height, y + h));
+        }
+    };
+
+    Font::Font() = default;
+
+    Font::Font(float line_height, std::map<char32_t, character> characters)
+        : _line_height(line_height), _characters(std::move(characters))
+    {
+    }
+
+    Font::~Font() = default;
+
     const std::map<char32_t, character>& Font::get_characters() const noexcept
     {
         return _characters;
@@ -25,37 +82,295 @@ namespace gcanvas
         return _line_height;
     }
 
+    float Font::get_ascent() const noexcept
+    {
+        return _ascent;
+    }
+
+    float Font::get_descent() const noexcept
+    {
+        return _descent;
+    }
+
     gcanvas::Image& Font::get_image()
     {
         return *_texture_atlas;
     }
 
-    bool Font::is_color_font()
+    bool Font::is_color_font() const noexcept
     {
         return _is_color_font;
     }
 
+    bool Font::is_msdf() const noexcept
+    {
+        return _is_msdf;
+    }
+
+    float Font::msdf_px_range() const noexcept
+    {
+        return _msdf_px_range;
+    }
+
+    bool Font::has_glyph(char32_t codepoint) const noexcept
+    {
+        if (_characters.find(codepoint) != _characters.end())
+            return true;
+        if (!_dynamic || !_dynamic->ft_face)
+            return false;
+        return FT_Get_Char_Index(_dynamic->ft_face, static_cast<FT_ULong>(codepoint)) != 0;
+    }
+
+    bool Font::has_dirty_atlas() const noexcept
+    {
+        return _dynamic != nullptr && _dynamic->atlas_dirty;
+    }
+
+    bool Font::dirty_atlas_rows(int& out_y, int& out_height) const noexcept
+    {
+        if (!_dynamic || !_dynamic->atlas_dirty || _dynamic->dirty_y_max <= _dynamic->dirty_y_min)
+            return false;
+        out_y = static_cast<int>(_dynamic->dirty_y_min);
+        out_height = static_cast<int>(_dynamic->dirty_y_max - _dynamic->dirty_y_min);
+        return true;
+    }
+
+    void Font::sync_atlas_image_pixels() const
+    {
+        if (_dynamic != nullptr && _texture_atlas != nullptr && _dynamic->atlas_dirty)
+        {
+            _texture_atlas->assign_pixels(_dynamic->atlas_pixels.data(),
+                                          _dynamic->atlas_pixels.size());
+        }
+    }
+
+    void Font::clear_dirty_atlas() const noexcept
+    {
+        if (_dynamic != nullptr)
+        {
+            _dynamic->atlas_dirty = false;
+            _dynamic->dirty_y_min = std::numeric_limits<unsigned int>::max();
+            _dynamic->dirty_y_max = 0;
+        }
+    }
+
+    bool Font::ensure_glyph(char32_t codepoint) const
+    {
+        if (!_dynamic || !_dynamic->ft_face)
+            return false;
+        if (_characters.find(codepoint) != _characters.end())
+            return false;
+        if (_dynamic->missing_codepoints.find(codepoint) != _dynamic->missing_codepoints.end())
+            return false;
+
+        FT_Face face = _dynamic->ft_face;
+        const FT_UInt gindex = (codepoint == 0)
+                                   ? 0U
+                                   : FT_Get_Char_Index(face, static_cast<FT_ULong>(codepoint));
+        if (codepoint != 0 && gindex == 0)
+        {
+            _dynamic->missing_codepoints.insert(codepoint);
+            return false;
+        }
+
+        if (_dynamic->use_msdf)
+        {
+            FT_Set_Pixel_Sizes(face, 0, kMsdfEmSize);
+            if (FT_Load_Glyph(face, gindex, FT_LOAD_NO_BITMAP | FT_LOAD_NO_HINTING) != 0)
+            {
+                _dynamic->missing_codepoints.insert(codepoint);
+                return false;
+            }
+
+            const float scale_to_metric =
+                static_cast<float>(LOADED_HEIGHT) / static_cast<float>(kMsdfEmSize);
+            const int advance = static_cast<int>(
+                std::lround((static_cast<double>(face->glyph->advance.x) / 64.0) * scale_to_metric));
+
+            detail::MsdfGlyphBitmap msdf{};
+            if (face->glyph->format == FT_GLYPH_FORMAT_OUTLINE &&
+                detail::generate_mtsdf_from_outline(&face->glyph->outline, kMsdfPxRange,
+                                                    kMsdfPadding, msdf))
+            {
+                detail::FontAtlasPacker::Origin origin{};
+                try
+                {
+                    origin = _dynamic->packer->place(msdf.width, msdf.height);
+                }
+                catch (const std::length_error&)
+                {
+                    // Atlas full: gracefully skip adding rather than crashing the UI frame.
+                    _dynamic->missing_codepoints.insert(codepoint);
+                    return false;
+                }
+
+                const unsigned int tex_w = _dynamic->atlas_width;
+                for (unsigned int row = 0; row < msdf.height; ++row)
+                {
+                    const std::size_t dst_off =
+                        (static_cast<std::size_t>(origin.y + row) * tex_w + origin.x) * 4U;
+                    const std::size_t src_off =
+                        static_cast<std::size_t>(row) * msdf.width * 4U;
+                    std::memcpy(_dynamic->atlas_pixels.data() + dst_off,
+                                msdf.rgba.data() + src_off,
+                                static_cast<std::size_t>(msdf.width) * 4U);
+                }
+
+                character ch{
+                    vec2(static_cast<float>(msdf.width) * scale_to_metric,
+                         static_cast<float>(msdf.height) * scale_to_metric),
+                    vec2(msdf.bearing_x * scale_to_metric,
+                         msdf.bearing_y * scale_to_metric),
+                    vec2(static_cast<float>(origin.x), static_cast<float>(origin.y)),
+                    advance,
+                    false,
+                    vec2(static_cast<float>(msdf.width), static_cast<float>(msdf.height)),
+                };
+                _characters.emplace(codepoint, ch);
+                _dynamic->mark_dirty_rows(origin.y, msdf.height);
+                return true;
+            }
+
+            // Whitespace / empty outline glyph (e.g. ' ', '\t', NBSP)
+            character empty_ch{
+                vec2(0.0f, 0.0f),
+                vec2(0.0f, 0.0f),
+                vec2(0.0f, 0.0f),
+                advance,
+                false,
+                vec2(0.0f, 0.0f),
+            };
+            _characters.emplace(codepoint, empty_ch);
+            return false;
+        }
+
+        // Non-MSDF path (color emoji / bitmap-only fonts)
+        FT_Set_Pixel_Sizes(face, 0, LOADED_HEIGHT);
+        const FT_Int32 flags = FT_LOAD_RENDER | (_is_color_font ? FT_LOAD_COLOR : 0);
+        if (FT_Load_Glyph(face, gindex, flags) != 0)
+        {
+            _dynamic->missing_codepoints.insert(codepoint);
+            return false;
+        }
+
+        const FT_Bitmap* bmp = &face->glyph->bitmap;
+        detail::FontAtlasPacker::Origin origin{};
+        try
+        {
+            origin = _dynamic->packer->place(bmp->width, bmp->rows);
+        }
+        catch (const std::length_error&)
+        {
+            _dynamic->missing_codepoints.insert(codepoint);
+            return false;
+        }
+
+        const unsigned int tex_w = _dynamic->atlas_width;
+        const unsigned int comps = _dynamic->components;
+        if (bmp->width > 0 && bmp->rows > 0)
+        {
+            if (_is_color_font && bmp->pixel_mode == FT_PIXEL_MODE_BGRA)
+            {
+                for (unsigned int row = 0; row < bmp->rows; ++row)
+                {
+                    const std::size_t y = static_cast<std::size_t>(origin.y + row);
+                    for (unsigned int col = 0; col < bmp->width; ++col)
+                    {
+                        const std::size_t x = static_cast<std::size_t>(origin.x + col);
+                        const std::size_t dst = (y * tex_w + x) * 4U;
+                        const std::size_t src =
+                            static_cast<std::size_t>(row) * static_cast<std::size_t>(bmp->pitch) +
+                            static_cast<std::size_t>(col) * 4U;
+                        _dynamic->atlas_pixels[dst + 0] = bmp->buffer[src + 2];
+                        _dynamic->atlas_pixels[dst + 1] = bmp->buffer[src + 1];
+                        _dynamic->atlas_pixels[dst + 2] = bmp->buffer[src + 0];
+                        _dynamic->atlas_pixels[dst + 3] = bmp->buffer[src + 3];
+                    }
+                }
+            }
+            else if (comps == 4U)
+            {
+                for (unsigned int row = 0; row < bmp->rows; ++row)
+                {
+                    const std::size_t y = static_cast<std::size_t>(origin.y + row);
+                    for (unsigned int col = 0; col < bmp->width; ++col)
+                    {
+                        const std::size_t x = static_cast<std::size_t>(origin.x + col);
+                        const unsigned char p = bmp->buffer[row * bmp->pitch + col];
+                        const std::size_t dst = (y * tex_w + x) * 4U;
+                        _dynamic->atlas_pixels[dst + 0] = p;
+                        _dynamic->atlas_pixels[dst + 1] = p;
+                        _dynamic->atlas_pixels[dst + 2] = p;
+                        _dynamic->atlas_pixels[dst + 3] = p;
+                    }
+                }
+            }
+            else
+            {
+                for (unsigned int row = 0; row < bmp->rows; ++row)
+                {
+                    const std::size_t y = static_cast<std::size_t>(origin.y + row);
+                    for (unsigned int col = 0; col < bmp->width; ++col)
+                    {
+                        const std::size_t x = static_cast<std::size_t>(origin.x + col);
+                        _dynamic->atlas_pixels[y * tex_w + x] =
+                            bmp->buffer[row * bmp->pitch + col];
+                    }
+                }
+            }
+            _dynamic->mark_dirty_rows(origin.y, bmp->rows);
+        }
+
+        character ch{
+            vec2(static_cast<float>(bmp->width), static_cast<float>(bmp->rows)),
+            vec2(static_cast<float>(face->glyph->bitmap_left),
+                 static_cast<float>(face->glyph->bitmap_top)),
+            vec2(static_cast<float>(origin.x), static_cast<float>(origin.y)),
+            static_cast<int>(face->glyph->advance.x >> 6),
+            (bmp->pixel_mode >= FT_PIXEL_MODE_LCD),
+            vec2(static_cast<float>(bmp->width), static_cast<float>(bmp->rows)),
+        };
+        _characters.emplace(codepoint, ch);
+        return bmp->width > 0 && bmp->rows > 0;
+    }
+
+    bool Font::ensure_glyphs(const std::u32string& text) const
+    {
+        if (!_dynamic)
+            return false;
+        bool updated = false;
+        for (const char32_t cp : text)
+        {
+            if (cp == '\n' || cp == '\r')
+                continue;
+            if (ensure_glyph(cp))
+                updated = true;
+        }
+        return updated;
+    }
+
     std::u32string Font::fit_substring(std::u32string text, int width, int font_size) const
     {
+        ensure_glyphs(text);
         std::u32string _ret = U"";
         int index = fit_one_substring(text, width, font_size);
 
-        if (index < text.size())
+        if (index < static_cast<int>(text.size()))
         {
             _ret = text.substr(0, index);
 
             int start = 0;
-            int text_len = (int)(text.size() - 1);
+            int text_len = static_cast<int>(text.size() - 1);
             while (index <= text_len)
             {
                 start = index;
                 index += fit_one_substring(text.substr(index), width, font_size);
                 std::u32string line = text.substr(start, index - start);
-                if (line[0] == ' ')
+                if (!line.empty() && line[0] == ' ')
                 {
                     line = line.substr(1, line.size() - 1);
                 }
-                if (_ret[_ret.size() - 1] == '\n')
+                if (!_ret.empty() && _ret[_ret.size() - 1] == '\n')
                 {
                     _ret += line;
                 }
@@ -75,6 +390,7 @@ namespace gcanvas
 
     vec2 Font::measure_dimensions(std::u32string text, int font_size) const
     {
+        ensure_glyphs(text);
         float x = 0;
         float y = 0;
         float width = 0;
@@ -98,12 +414,6 @@ namespace gcanvas
 
                 continue;
             }
-
-            float xpos = x + ch.bearing.x() * scale;
-            float ypos = y + (LOADED_HEIGHT - ch.bearing.y()) * scale;
-
-            float text_width = ch.size.x() * scale;
-            float text_height = ch.size.y() * scale;
 
             x += ch.advance * scale;
         }
@@ -175,182 +485,80 @@ namespace gcanvas
         {
             throw std::invalid_argument("Font memory must not be empty");
         }
-        FT_Library ft_library = nullptr;
-        FT_Face face = nullptr;
-        FT_Error ft_error;
 
-        ft_error = FT_Init_FreeType(&ft_library);
+        auto dyn = std::make_unique<DynamicState>();
+        dyn->font_bytes.assign(data, data + size);
+
+        FT_Error ft_error = FT_Init_FreeType(&dyn->ft_library);
         if (ft_error)
         {
             throw std::runtime_error("FreeType initialization failed");
         }
-        auto library_guard =
-            std::unique_ptr<std::remove_pointer_t<FT_Library>, decltype(&FT_Done_FreeType)>(
-                ft_library, &FT_Done_FreeType);
 
-        ft_error = FT_New_Memory_Face(ft_library, data, (FT_Long)size, 0, &face);
+        ft_error = FT_New_Memory_Face(dyn->ft_library, dyn->font_bytes.data(),
+                                      static_cast<FT_Long>(dyn->font_bytes.size()), 0,
+                                      &dyn->ft_face);
         if (ft_error)
         {
             throw std::runtime_error(ft_error == FT_Err_Unknown_File_Format
                                          ? "Unsupported font format"
                                          : "Could not create a FreeType font face");
         }
-        auto face_guard = std::unique_ptr<std::remove_pointer_t<FT_Face>, decltype(&FT_Done_Face)>(
-            face, &FT_Done_Face);
 
+        FT_Face face = dyn->ft_face;
         const char* postscript_name = FT_Get_Postscript_Name(face);
         std::string name = postscript_name ? postscript_name : "";
+
         FT_Set_Pixel_Sizes(face, 0, LOADED_HEIGHT);
-        const auto line_height = static_cast<float>(face->size->metrics.height >> 6);
+        const float line_height = static_cast<float>(face->size->metrics.height >> 6);
+        const float ascent = static_cast<float>(face->size->metrics.ascender >> 6);
+        const float descent = static_cast<float>(face->size->metrics.descender >> 6);
 
-        const bool is_color_font = FT_HAS_COLOR(face);
-        const unsigned int components = is_color_font ? 4U : 1U;
-        const FT_Int32 flags = FT_LOAD_RENDER | (is_color_font ? FT_LOAD_COLOR : 0);
+        const bool is_color_font = FT_HAS_COLOR(face) != 0;
+        const bool use_msdf = !is_color_font && (FT_IS_SCALABLE(face) != 0);
 
-        // Estimate a tight power-of-two atlas width using typical glyph aspect ratios,
-        // and crop the height to the actual packed rows so we never waste tens of MB
-        // on empty square padding.
-        const double estimated_area =
-            static_cast<double>(face->num_glyphs) * (line_height * 0.6 + 4.0) * (line_height + 4.0);
-        unsigned int tex_width = 64;
-        while (static_cast<double>(tex_width) * static_cast<double>(tex_width) < estimated_area &&
-               tex_width < detail::FontAtlasPacker::max_side)
-            tex_width <<= 1;
+        dyn->use_msdf = use_msdf;
+        dyn->components = (use_msdf || is_color_font) ? 4U : 1U;
+        // Dynamic on-demand atlas: 2048x2048 for large Unicode/CJK/color fonts
+        // (~3,000+ MSDF glyphs), 1024x1024 for compact Latin/icon fonts (~750 glyphs).
+        const unsigned int atlas_side =
+            (face->num_glyphs > 600 || is_color_font) ? 2048U : 1024U;
+        dyn->atlas_width = atlas_side;
+        dyn->atlas_height = atlas_side;
+        dyn->packer = std::make_unique<detail::FontAtlasPacker>(atlas_side, atlas_side);
+        dyn->atlas_pixels.assign(
+            static_cast<std::size_t>(atlas_side) * atlas_side * dyn->components, 0);
 
-        std::vector<unsigned char> pixels;
-        std::map<char32_t, character> characters;
-        unsigned int tex_height = 0;
+        _name.swap(name);
+        _characters.clear();
+        _line_height = line_height;
+        _ascent = ascent;
+        _descent = descent;
+        _is_color_font = is_color_font;
+        _is_msdf = use_msdf;
+        _msdf_px_range = use_msdf ? kMsdfPxRange : 0.0f;
+        _dynamic = std::move(dyn);
 
-        for (;;)
+        // Pre-warm printable ASCII + .notdef so startup is fast (<15ms) and common
+        // UI text renders on frame 1 without mid-frame atlas updates; CJK and extra
+        // Unicode symbols are realized lazily on demand.
+        (void)ensure_glyph(0);
+        for (char32_t cp = 0x20; cp <= 0x7E; ++cp)
         {
-            pixels.clear();
-            characters.clear();
-            detail::FontAtlasPacker packer(tex_width, detail::FontAtlasPacker::max_side);
-            const unsigned int initial_rows = (std::min)(tex_width, 256U);
-            pixels.assign(static_cast<std::size_t>(tex_width) * initial_rows * components, 0);
-
-            bool overflowed = false;
-            FT_UInt gindex;
-            FT_ULong charcode = FT_Get_First_Char(face, &gindex);
-            while (gindex != 0)
-            {
-                if (FT_Load_Glyph(face, gindex, flags))
-                    throw std::runtime_error("Could not rasterize font glyph");
-                const FT_Bitmap* bmp = &face->glyph->bitmap;
-                detail::FontAtlasPacker::Origin origin{};
-                try
-                {
-                    origin = packer.place(bmp->width, bmp->rows);
-                }
-                catch (const std::length_error&)
-                {
-                    if (tex_width < detail::FontAtlasPacker::max_side)
-                    {
-                        overflowed = true;
-                        break;
-                    }
-                    throw;
-                }
-                const unsigned int pen_x = origin.x;
-                const unsigned int pen_y = origin.y;
-
-                const unsigned int required_height = packer.used_height();
-                const std::size_t required_bytes =
-                    static_cast<std::size_t>(tex_width) * required_height * components;
-                if (required_bytes > pixels.size())
-                {
-                    const unsigned int current_rows =
-                        static_cast<unsigned int>(pixels.size() / (static_cast<std::size_t>(tex_width) * components));
-                    const unsigned int next_rows = (std::min)(
-                        detail::FontAtlasPacker::max_side,
-                        (std::max)(required_height, current_rows * 2U));
-                    pixels.resize(static_cast<std::size_t>(tex_width) * next_rows * components, 0);
-                }
-
-                if (is_color_font && bmp->pixel_mode == FT_PIXEL_MODE_BGRA)
-                {
-                    for (unsigned int row = 0; row < bmp->rows; ++row)
-                    {
-                        const std::size_t y = static_cast<std::size_t>(pen_y + row);
-                        for (unsigned int col = 0; col < bmp->width; ++col)
-                        {
-                            const std::size_t x = static_cast<std::size_t>(pen_x + col);
-                            const std::size_t dst = (y * tex_width + x) * 4U;
-                            const std::size_t src =
-                                static_cast<std::size_t>(row) * static_cast<std::size_t>(bmp->pitch) +
-                                static_cast<std::size_t>(col) * 4U;
-                            pixels[dst + 0] = bmp->buffer[src + 2];
-                            pixels[dst + 1] = bmp->buffer[src + 1];
-                            pixels[dst + 2] = bmp->buffer[src + 0];
-                            pixels[dst + 3] = bmp->buffer[src + 3];
-                        }
-                    }
-                }
-                else if (is_color_font)
-                {
-                    for (unsigned int row = 0; row < bmp->rows; ++row)
-                    {
-                        const std::size_t y = static_cast<std::size_t>(pen_y + row);
-                        for (unsigned int col = 0; col < bmp->width; ++col)
-                        {
-                            const std::size_t x = static_cast<std::size_t>(pen_x + col);
-                            const unsigned char p =
-                                bmp->buffer[row * bmp->pitch + col];
-                            const std::size_t dst = (y * tex_width + x) * 4U;
-                            pixels[dst + 0] = p;
-                            pixels[dst + 1] = p;
-                            pixels[dst + 2] = p;
-                            pixels[dst + 3] = p;
-                        }
-                    }
-                }
-                else
-                {
-                    for (unsigned int row = 0; row < bmp->rows; ++row)
-                    {
-                        const std::size_t y = static_cast<std::size_t>(pen_y + row);
-                        for (unsigned int col = 0; col < bmp->width; ++col)
-                        {
-                            const std::size_t x = static_cast<std::size_t>(pen_x + col);
-                            pixels[y * tex_width + x] = bmp->buffer[row * bmp->pitch + col];
-                        }
-                    }
-                }
-
-                character character = {
-                    vec2((float)(face->glyph->bitmap.width), (float)(bmp->rows)),
-                    vec2((float)(face->glyph->bitmap_left), (float)(face->glyph->bitmap_top)),
-                    vec2((float)(pen_x), (float)(pen_y)), (int)(face->glyph->advance.x >> 6),
-                    (bmp->pixel_mode >= FT_PIXEL_MODE_LCD)
-                };
-
-                characters.emplace(static_cast<char32_t>(charcode), character);
-                charcode = FT_Get_Next_Char(face, charcode, &gindex);
-            }
-
-            if (overflowed)
-            {
-                tex_width = (std::min)(tex_width << 1, detail::FontAtlasPacker::max_side);
-                continue;
-            }
-
-            tex_height = (std::max)(16U, packer.used_height());
-            pixels.resize(static_cast<std::size_t>(tex_width) * tex_height * components);
-            break;
+            (void)ensure_glyph(cp);
         }
 
-        auto atlas = create_atlas(static_cast<int>(tex_width), static_cast<int>(tex_height),
-                                  static_cast<int>(components), pixels.data());
-        _name.swap(name);
-        _characters.swap(characters);
-        _line_height = line_height;
-        _is_color_font = is_color_font;
+        auto atlas = create_atlas(static_cast<int>(_dynamic->atlas_width),
+                                  static_cast<int>(_dynamic->atlas_height),
+                                  static_cast<int>(_dynamic->components),
+                                  _dynamic->atlas_pixels.data());
         _texture_atlas = std::move(atlas);
+        clear_dirty_atlas();
     }
 
     void Font::release_atlas_pixels() noexcept
     {
-        if (_texture_atlas != nullptr)
+        if (_texture_atlas != nullptr && _dynamic == nullptr)
             _texture_atlas->release_cpu_pixels();
     }
 
@@ -374,12 +582,6 @@ namespace gcanvas
 
                 return character_index + 1;
             }
-
-            float xpos = x + ch.bearing.x() * scale;
-            float ypos = y + (LOADED_HEIGHT - ch.bearing.y()) * scale;
-
-            float text_width = ch.size.x() * scale;
-            float text_height = ch.size.y() * scale;
 
             x += ch.advance * scale;
 

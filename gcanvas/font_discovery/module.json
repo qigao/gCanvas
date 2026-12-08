@@ -2,7 +2,7 @@
   "name": "gcanvas_font_discovery",
   "kind": "static",
   "install": { "headers": [{ "from": "../include", "to": "include" }] },
-  "when": { "config": ["release", "gpu", "sdk", "vulkan", "shader", "shader-vulkan"] },
+  "when": { "config": ["release", "sdk"], "features": ["desktop"] },
   "sources": { "files": ["discovery.c"] },
   "public": { "includeDirs": ["../include"] },
   "private": { "deps": ["gcanvas_freetype"] },
@@ -29,7 +29,7 @@
   "targets": {
     "gcanvas_font_discovery_test": {
       "kind": "executable",
-      "when": { "config": ["release", "gpu", "sdk", "vulkan", "shader", "shader-vulkan"] },
+      "when": { "config": ["release", "sdk"], "features": ["desktop"] },
       "sources": { "files": ["test.c"] },
       "private": { "deps": ["gcanvas_font_discovery", "gcanvas_freetype"] },
       "test": { "name": "gcanvas_font_discovery", "labels": ["gcanvas"] }

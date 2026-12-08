@@ -186,6 +186,19 @@ namespace GCANVAS_GL_PROFILE_NAMESPACE
         glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, _width, _height, _type, GL_UNSIGNED_BYTE, _data);
     }
 
+    void ImageImplGl::upload_rows(int y, int height)
+    {
+        if (!_uploaded || !_data || height <= 0 || y < 0 || y >= _height)
+            return;
+        const int clamped_h = (std::min)(height, _height - y);
+        const std::size_t row_bytes =
+            static_cast<std::size_t>(_width) * static_cast<std::size_t>(_components);
+        const TextureBindingScope binding(_image);
+        const PixelUnpackScope unpack;
+        glTexSubImage2D(GL_TEXTURE_2D, 0, 0, y, _width, clamped_h, _type, GL_UNSIGNED_BYTE,
+                        _data + static_cast<std::size_t>(y) * row_bytes);
+    }
+
     void ImageImplGl::bind(GLuint texture_unit)
     {
         glActiveTexture(GL_TEXTURE0 + texture_unit);

@@ -1,5 +1,7 @@
 #pragma once
 
+#include "tinytest.hpp"
+
 #include "gcanvas/backends/vulkan.hpp"
 #include "backends/vulkan/vulkan_utils.hpp"
 #if defined(GCANVAS_ENABLE_SHADER_RUNTIME)
@@ -118,7 +120,7 @@ public:
         vku::err_check(vkBeginCommandBuffer(command, &begin));
         canvas->draw_frame();
         if (target.image_layout != target.final_layout)
-            throw std::runtime_error("Vulkan capture output layout not published");
+            check(false, "%s", (std::string("Vulkan capture output layout not published")).c_str());
         canvas->present_frame();
 
         if (target.final_layout == VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL)
@@ -180,9 +182,9 @@ public:
         {
             const auto actual = static_cast<int>(pixels.at(offset + channel));
             if (std::abs(actual - rgba[channel]) > 2)
-                throw std::runtime_error("Vulkan capture pixel " + std::to_string(x) + "," +
+                check(false, "%s", (std::string("Vulkan capture pixel " + std::to_string(x) + "," +
                     std::to_string(y) + " channel " + std::to_string(channel) +
-                    ": " + std::to_string(actual) + " != " + std::to_string(rgba[channel]));
+                    ": " + std::to_string(actual) + " != " + std::to_string(rgba[channel]))).c_str());
         }
     }
 
@@ -213,7 +215,7 @@ inline void verify_vulkan_layer_pixels(VulkanCaptureFixture& fixture)
     try { canvas.draw_frame(); }
     catch (const std::logic_error&) { unbalanced_rejected = true; }
     if (!unbalanced_rejected)
-        throw std::runtime_error("Vulkan invalid layer scope accepted");
+        check(false, "%s", (std::string("Vulkan invalid layer scope accepted")).c_str());
     canvas.set_rect_mask(0, 0, 30, 18);
     canvas.set_fill_color(color(255, 0, 0, 128));
     canvas.fill_rect(2, 2, 18, 18);
@@ -307,7 +309,7 @@ inline void verify_vulkan_gaussian_pixels(VulkanCaptureFixture& fixture)
     try { canvas.begin_gaussian_layer(1.0f, shader::color_matrix_asset()); }
     catch (const std::invalid_argument&) { wrong_profile = true; }
     if (!wrong_profile)
-        throw std::runtime_error("ordinary image shader accepted as Vulkan Gaussian layer");
+        check(false, "%s", (std::string("ordinary image shader accepted as Vulkan Gaussian layer")).c_str());
 
     // Independent associated-color convolution, quantized at each UNORM8
     // attachment. Compare every channel of every external target pixel.
@@ -404,7 +406,7 @@ inline void verify_vulkan_gaussian_budgets(VulkanCaptureFixture& fixture)
         try { canvas.begin_gaussian_layer(1.0f, asset); }
         catch (const std::length_error&) { rejected = true; }
         if (!rejected)
-            throw std::runtime_error("Vulkan Gaussian scratch/work budget not enforced");
+            check(false, "%s", (std::string("Vulkan Gaussian scratch/work budget not enforced")).c_str());
         canvas.set_clear_color(color(0,0,0,0));
         canvas.begin_layer(1.0f);
         canvas.set_fill_color(color(255,0,0,255));
@@ -437,7 +439,7 @@ inline void verify_vulkan_layer_budgets(VulkanCaptureFixture& fixture)
         try { canvas.begin_layer(1.0f); }
         catch (const std::length_error&) { rejected = true; }
         if (!rejected)
-            throw std::runtime_error("Vulkan independent layer limit not enforced");
+            check(false, "%s", (std::string("Vulkan independent layer limit not enforced")).c_str());
         canvas.set_fill_color(color(255, 0, 0, 255));
         canvas.fill_rect(2, 2, 8, 8);
         canvas.end_layer();
@@ -547,6 +549,6 @@ inline void verify_vulkan_capture_pixels()
     try { fixture.create(TargetAlphaMode::PremultipliedSourceOver); }
     catch (const std::invalid_argument&) { rejected_output = true; }
     if (!rejected_format || !rejected_output)
-        throw std::runtime_error("invalid Vulkan capture contract accepted");
+        check(false, "%s", (std::string("invalid Vulkan capture contract accepted")).c_str());
 }
 } // namespace gcanvas::test

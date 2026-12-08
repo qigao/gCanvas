@@ -8,14 +8,14 @@ import subprocess
 import tarfile
 from tempfile import TemporaryDirectory
 
-from contract import PROFILES
-
 # Match the SaltsBase and CMeta pair used by the Toad 0.1.6 SDK.
 INPUTS = {
     "salts-base": (
         "0.1.17",
         {
             "windows-llvm-mingw-x64": "3ae8f64c08afc8367fc4da9b3da2d688796857264fe688387b5bf6ffcffc1d37",
+            "windows-llvm-mingw-arm64": "8a60deb8898206829012c591abc5df15cac22979c5de39801871bf22d14a761e",
+            "windows-msvc-x64": "2a58b5a9e027bbddd2cc9cebe3104747c32636598f345cec2c0fed58498c34a7",
             "linux-clang-x64": "423f31875b71daa7285ac18de85d9543dee1aa23961436bc96cafe31208fe437",
             "linux-clang-arm64": "515d51d53cf9379e0b630a5e2889c881bf70c73b894a3dbd6793cbb7b20589ed",
             "macos-clang-arm64": "dc1f0b11091c665907f1c92fe00f04473e5fce5f2e1b9196c289c2d777839cae",
@@ -25,12 +25,16 @@ INPUTS = {
         "0.1.15",
         {
             "windows-llvm-mingw-x64": "8f69a6c676e1baaf7cc1aece17f0b377bb0f1a0e90a505905613f1b2da47fb3c",
+            "windows-llvm-mingw-arm64": "c48ecd84a83b36059dd85ee4c19476ba6d1042f5f4b0d0927f9dfe4efb26b89d",
+            "windows-msvc-x64": "39b49f5c517faea0f81f58bb10966a93200217524bdd8310a932521749cb73ed",
             "linux-clang-x64": "44bd9a82d5fe4b06ff7d2bc03585641ae9c40c24f29889653ad4eb6219a2dc36",
             "linux-clang-arm64": "0141bed5c861aaa8bf0a7d4f0a89851fe8505b3463bba244544dbd2d5381a014",
             "macos-clang-arm64": "4d9215b696d8d020bc45e5ff4bc1a30759001de0a8347212707716f99f1096df",
         },
     ),
 }
+
+PROFILES = tuple(INPUTS["salts-base"][1])
 
 
 def dependency_identity(profile):

@@ -19,6 +19,7 @@
 #include <stdexcept>
 #include <sstream>
 #include <string>
+#include "tinytest.hpp"
 
 const cmeta_data_desc* shader_schema_from_other_tu();
 const cmeta_data_desc* shader_matrix_from_other_tu();
@@ -34,8 +35,8 @@ constexpr std::size_t kBufferSize = 256;
 constexpr unsigned char kUntouched = 0xa5;
 
 #define CHECK(expression) \
-    do { if (!(expression)) throw std::runtime_error( \
-        std::string("line ") + std::to_string(__LINE__) + ": " #expression); } while (false)
+    do { if (!(expression)) check(false, "%s", (std::string(\
+        std::string("line ") + std::to_string(__LINE__) + ": " #expression)).c_str()); } while (false)
 
 struct ScalarParams
 {
@@ -202,10 +203,10 @@ void check_atomic_failures()
     changed.block.fields[5].matrix_stride = 20;
     reject(schema, changed);
     changed = plan;
-    changed.block.fields[5].matrix_stride = std::numeric_limits<std::uint32_t>::max();
+    changed.block.fields[5].matrix_stride = (std::numeric_limits<std::uint32_t>::max)();
     reject(schema, changed);
     changed = plan;
-    changed.block.fields[5].offset = std::numeric_limits<std::uint32_t>::max();
+    changed.block.fields[5].offset = (std::numeric_limits<std::uint32_t>::max)();
     reject(schema, changed);
     changed = plan;
     changed.block.fields[1].offset = 0;
@@ -411,7 +412,7 @@ void check_generated_asset()
     const std::string json = nlohmann::json::parse(model::embedded::color_matrix_manifest).dump(2);
     model::AssetModel asset;
     const auto parsed = model::parse_manifest_json(json, asset);
-    if (!parsed) throw std::runtime_error(parsed.message);
+    if (!parsed) check(false, "%s", (std::string(parsed.message)).c_str());
     CHECK(asset.target_count == 3 && asset.schema.field_count == 2);
     CHECK(asset.schema.id == local->stable_id);
     std::array<std::uint64_t, 3> layouts{};
@@ -476,7 +477,7 @@ void check_generated_layer_filter()
     const std::string json = model::embedded::gaussian5_manifest;
     model::AssetModel asset;
     const auto parsed = model::parse_manifest_json(json, asset);
-    if (!parsed) throw std::runtime_error(parsed.message);
+    if (!parsed) check(false, "%s", (std::string(parsed.message)).c_str());
     CHECK(asset.target_count == 3 && asset.schema.field_count == 1);
     const auto* descriptor = gcanvas::generated::Gaussian5Params_data();
     CHECK(asset.schema.id == descriptor->stable_id);
@@ -558,7 +559,7 @@ void check_variable_gaussian()
     const std::string json = model::embedded::gaussian17_manifest;
     model::AssetModel asset;
     const auto parsed = model::parse_manifest_json(json, asset);
-    if (!parsed) throw std::runtime_error(parsed.message);
+    if (!parsed) check(false, "%s", (std::string(parsed.message)).c_str());
     CHECK(asset.target_count == 3 && asset.schema.field_count == 4);
     const auto* descriptor = gcanvas::generated::Gaussian17Params_data();
     CHECK(asset.schema.id == descriptor->stable_id);
@@ -609,10 +610,9 @@ void check_variable_gaussian()
 
 } // namespace
 
-int main()
-{
-    try
-    {
+suite("gcanvas shader model") {
+    it("validates shader model metadata") {
+
         check_schema_parser();
         check_packing_and_padding();
         check_atomic_failures();
@@ -623,12 +623,5 @@ int main()
 #if defined(GCANVAS_ENABLE_SHADER_RUNTIME)
         check_shader_runtime();
 #endif
-        std::cout << "ShaderModel packing and generated asset contracts passed\n";
-        return 0;
-    }
-    catch (const std::exception& error)
-    {
-        std::cerr << "ShaderModel contract failure: " << error.what() << '\n';
-        return 1;
     }
 }

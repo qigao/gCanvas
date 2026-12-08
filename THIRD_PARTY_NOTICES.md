@@ -11,3 +11,5 @@
   [Apache License 2.0](gcanvas/font_discovery/LICENSE)
 - The desktop shader SDK redistributes SaltsBase and CMeta by Qi Gao and
   contributors. [Apache License 2.0](LICENSE)
+- Native tests use TinyTest from the SaltsBase SDK.
+  [Upstream TinyTest license notice](https://github.com/qigao/salts-base/blob/v0.1.17/tinytest/README.md#license)

@@ -2,48 +2,31 @@
   "targets": {
     "gcanvas_android_lifecycle_test": {
       "kind": "shared",
-      "when": { "os": "android", "config": "shader-gles" },
+      "when": { "os": "android", "config": ["release"], "features": ["shader"] },
       "sources": { "files": ["android/app/src/main/cpp/lifecycle_jni.cpp"] },
       "private": { "deps": ["gcanvas_android_egl"], "libs": ["android", "log"] }
     },
     "gcanvas_contract_test": {
       "kind": "executable",
       "when": {
-        "config": [
-          "release",
-          "gpu",
-          "vulkan",
-          "svg",
-          "gles",
-          "shader-gles",
-          "shader",
-          "shader-vulkan"
-        ]
+        "config": ["release", "sdk"]
       },
       "sources": { "files": ["contract_test.cpp"] },
-      "private": { "deps": ["gcanvas_core"] },
+      "private": { "deps": ["tinytest", "gcanvas_core"] },
       "test": { "name": "gcanvas_contract", "labels": ["gcanvas"] }
     },
     "gcanvas_utf8_test": {
       "kind": "executable",
       "when": {
-        "config": [
-          "release",
-          "gpu",
-          "vulkan",
-          "svg",
-          "gles",
-          "shader-gles",
-          "shader",
-          "shader-vulkan"
-        ]
+        "config": ["release", "sdk"]
       },
       "sources": { "files": ["utf8_test.cpp"] },
+      "private": { "deps": ["tinytest"] },
       "test": { "name": "gcanvas_utf8", "labels": ["gcanvas"] }
     },
     "gcanvas_shader_model_test": {
       "kind": "executable",
-      "when": { "config": ["sdk", "shader", "shader-vulkan", "shader-gles"] },
+      "when": { "config": ["release", "sdk"], "features": ["shader"] },
       "sources": {
         "files": [
           "shader_model_test.cpp",
@@ -54,6 +37,7 @@
       "private": {
         "includeDirs": ["../src"],
         "deps": [
+          "tinytest",
           "gcanvas_shader_runtime",
           "gcanvas_shader_json",
           "gcanvas_shader_sha"
@@ -67,16 +51,16 @@
     },
     "gcanvas_svg_test": {
       "kind": "executable",
-      "when": { "config": "svg" },
+      "when": { "config": ["release", "sdk"], "features": ["svg"] },
       "sources": { "files": ["svg_test.cpp"] },
-      "private": { "deps": ["gcanvas_svg"] },
+      "private": { "deps": ["tinytest", "gcanvas_svg"] },
       "test": { "name": "gcanvas_svg", "labels": ["gcanvas", "svg"] }
     },
     "gcanvas_gles_smoke_test": {
       "kind": "executable",
-      "when": { "os": "linux", "config": ["gles", "shader-gles"] },
+      "when": { "os": "linux", "config": ["release", "sdk"], "features": ["gles"] },
       "sources": { "files": ["gles_smoke_test.cpp"] },
-      "private": { "deps": ["gcanvas_opengles"], "libs": ["EGL"] },
+      "private": { "deps": ["tinytest", "gcanvas_opengles"], "libs": ["EGL"] },
       "test": {
         "name": "gcanvas_gles_smoke",
         "labels": ["gcanvas", "gpu", "opengles"]
@@ -86,26 +70,28 @@
       "kind": "executable",
       "when": {
         "os": ["windows", "linux", "macos"],
-        "config": ["release", "gpu", "vulkan", "shader", "shader-vulkan"]
+        "config": ["release", "sdk"],
+        "features": ["desktop"]
       },
       "sources": { "files": ["window_listener_test.cpp"] },
-      "private": { "includeDirs": ["../src"], "deps": ["gcanvas_window"] },
+      "private": { "includeDirs": ["../src"], "deps": ["tinytest", "gcanvas_window"] },
       "test": { "name": "gcanvas_window_listener", "labels": ["gcanvas"] }
     },
     "gcanvas_backend_link_test": {
       "kind": "executable",
       "when": {
         "os": ["windows", "linux", "macos"],
-        "config": ["release", "gpu", "vulkan", "shader", "shader-vulkan"]
+        "config": ["release", "sdk"],
+        "features": ["desktop"]
       },
       "sources": { "files": ["backend_link_test.cpp"] },
       "private": {
-        "deps": ["gcanvas_window"],
+        "deps": ["tinytest", "gcanvas_window"],
         "defines": { "GCANVAS_TEST_OPENGL": "1" }
       },
       "variants": [
         {
-          "when": { "config": ["vulkan", "shader-vulkan"] },
+          "when": { "features": ["vulkan"] },
           "private": { "defines": { "GCANVAS_TEST_VULKAN": "1" } }
         }
       ],
@@ -115,10 +101,11 @@
       "kind": "executable",
       "when": {
         "os": "windows",
-        "config": ["release", "gpu", "vulkan", "shader", "shader-vulkan"]
+        "config": ["release", "sdk"],
+        "features": ["desktop"]
       },
       "sources": { "files": ["ime_win32_test.cpp"] },
-      "private": { "includeDirs": ["../src"], "deps": ["gcanvas_window"] },
+      "private": { "includeDirs": ["../src"], "deps": ["tinytest", "gcanvas_window"] },
       "test": { "name": "gcanvas_win32_ime", "labels": ["gcanvas"] }
     },
     "gcanvas_gpu_test": {
@@ -126,12 +113,13 @@
       "testOnly": true,
       "when": {
         "os": ["windows", "linux", "macos"],
-        "config": ["gpu", "vulkan", "shader-vulkan"]
+        "config": ["release"],
+        "features": ["gpu-test", "desktop"]
       },
       "sources": { "files": ["gpu_smoke_test.cpp"] },
       "private": {
         "includeDirs": ["../src"],
-        "deps": ["gcanvas_window", "gcanvas_glfw", "gcanvas_glad"],
+        "deps": ["tinytest", "gcanvas_window", "gcanvas_glfw", "gcanvas_glad"],
         "defines": { "GCANVAS_TEST_OPENGL": "1" }
       },
       "variants": [
@@ -143,7 +131,7 @@
           }
         },
         {
-          "when": { "config": ["vulkan", "shader-vulkan"] },
+          "when": { "features": ["vulkan"] },
           "private": {
             "deps": ["gcanvas_vulkan_loader", "gcanvas_vma"],
             "defines": { "GCANVAS_TEST_VULKAN": "1" }
@@ -156,7 +144,8 @@
       "testOnly": true,
       "when": {
         "os": ["windows", "linux"],
-        "config": ["gpu", "vulkan", "shader-vulkan"]
+        "config": ["release"],
+        "features": ["gpu-test", "desktop"]
       },
       "test": {
         "program": "${artifact:gcanvas_gpu_test}",
@@ -169,7 +158,8 @@
       "testOnly": true,
       "when": {
         "os": ["windows", "linux", "macos"],
-        "config": ["vulkan", "shader-vulkan"]
+        "config": ["release"],
+        "features": ["gpu-test", "vulkan", "desktop"]
       },
       "test": {
         "program": "${artifact:gcanvas_gpu_test}",

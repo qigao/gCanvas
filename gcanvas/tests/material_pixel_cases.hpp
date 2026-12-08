@@ -1,5 +1,7 @@
 #pragma once
 
+#include "tinytest.hpp"
+
 #if defined(GCANVAS_ENABLE_SHADER_RUNTIME)
 
 #include <gcanvas/context.hpp>
@@ -27,7 +29,7 @@ public:
     explicit MaterialPixelCases(Context& canvas) : canvas_(canvas)
     {
         if (canvas.metrics().width < 32 || canvas.metrics().height < 32)
-            throw std::runtime_error("material pixel cases require a 32x32 logical canvas");
+            check(false, "%s", (std::string("material pixel cases require a 32x32 logical canvas")).c_str());
         shader_ = &canvas_.create_shader(shader::color_matrix_asset());
         material_ = &canvas_.create_material(*shader_);
         image_ = &canvas_.create_image(2, 2, 4, source_.data(), source_.size(),
@@ -144,7 +146,7 @@ private:
     static void require(bool condition, const std::string& message)
     {
         if (!condition)
-            throw std::runtime_error("material GPU contract: " + message);
+            check(false, "%s", (std::string("material GPU contract: " + message)).c_str());
     }
 
     template <typename Exception, typename Operation>
@@ -158,7 +160,7 @@ private:
         {
             return;
         }
-        throw std::runtime_error(std::string("material GPU contract accepted ") + label);
+        check(false, "%s", (std::string(std::string("material GPU contract accepted ") + label)).c_str());
     }
 
     static color as_color(const Pixel& pixel)

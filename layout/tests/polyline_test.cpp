@@ -1,10 +1,10 @@
 #include "graphlayout/polyline.h"
+#include "tinytest.hpp"
 #include "graphlayout/orthogonal.h"
 
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
-#include <iostream>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -12,9 +12,6 @@
 
 using namespace graphlayout;
 namespace {
-void check(bool condition, const char* message) {
-    if (!condition) throw std::runtime_error(message);
-}
 Layout layout(std::initializer_list<PlacedNode> boxes) {
     Layout result;
     result.nodes = boxes;
@@ -33,8 +30,8 @@ bool same(const Routes& a, const Routes& b) {
 void validate(const Layout& l, const std::vector<RouteRequest>& req, const Routes& r,
               const PolylineOptions& o = {}) {
     auto s = validate_polyline_routes(l, req, r, o);
-    if (!s) throw std::runtime_error("polyline geometry: " + s.message +
-        " at " + std::to_string(s.route_index));
+    if (!s) check(false, "%s", (std::string("polyline geometry: " + s.message +
+        " at " + std::to_string(s.route_index))).c_str());
 }
 double length(const Route& route) {
     double s = 0;
@@ -44,8 +41,9 @@ double length(const Route& route) {
     return s;
 }
 }
-int main() {
-    try {
+suite("graphlayout polyline") {
+    it("routes polylines with valid geometry") {
+
         {
             Routes out;
             check(static_cast<bool>(route_polyline({}, {}, out)), "empty graph works");
@@ -56,7 +54,6 @@ int main() {
             std::vector<RouteRequest> req{{{0,Side::East}, {1,Side::West}}};
             Routes r, repeat;
             auto status = route_polyline(l, req, r);
-            if (!status) std::cerr << status.message << '\n';
             check(static_cast<bool>(status), "unobstructed diagonal polyline");
             validate(l,req,r);
             check(r.edges[0].points.size()==4, "direct port-to-port with exposed stubs");
@@ -75,7 +72,6 @@ int main() {
             std::vector<RouteRequest> req{{{0,Side::East}, {2,Side::West}}};
             Routes r;
             auto s = route_polyline(l,req,r);
-            if (!s) std::cerr << s.message << '\n';
             check(static_cast<bool>(s), "obstacle bypass");
             check(r.edges[0].points.size()>=5, "need at least one obstacle-corner waypoint");
             validate(l,req,r);
@@ -93,7 +89,6 @@ int main() {
             std::vector<RouteRequest> req{{{0}, {0}}};
             Routes r;
             auto s = route_polyline(l,req,r);
-            if (!s) std::cerr << s.message << '\n';
             check(static_cast<bool>(s), "default self-loop wraps around shape");
             validate(l,req,r);
             check(r.edges[0].points.size()>=5, "self-loop must have a nontrivial bend");
@@ -204,17 +199,11 @@ int main() {
                 std::vector<RouteRequest> req{{{start}, {goal}}};
                 Routes r;
                 auto s=route_polyline(l,req,r);
-                if (!s) std::cerr << "mesh["<<k<<"] "<<s.message<<'\n';
                 check(static_cast<bool>(s), "obstacle field route");
                 validate(l,req,r);
                 check(std::isfinite(length(r.edges.front())) && length(r.edges.front())>0,
                       "finite positive route length");
             }
         }
-        std::cout << "polyline: all checks passed\n";
-        return EXIT_SUCCESS;
-    } catch (const std::exception& e) {
-        std::cerr << "polyline: " << e.what() << '\n';
-        return EXIT_FAILURE;
     }
 }

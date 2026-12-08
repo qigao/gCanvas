@@ -33,6 +33,11 @@ PROFILES = {
         "sha256": "4ae4dd4a045ed65e8cff7ab81dc9d1eee60674e927627b360276f21b155c8a81",
         "executable": "bin/slangc",
     },
+    "linux-clang-arm64": {
+        "archive": "slang-2026.23-linux-aarch64-glibc-2.28.tar.gz",
+        "sha256": "c2a2e1ce89f94e6567f50f93102411db18ccc54c1046a63785cbf1d28b85a962",
+        "executable": "bin/slangc",
+    },
     "macos-clang-arm64": {
         "archive": "slang-2026.23-macos-aarch64.tar.gz",
         "sha256": "74cf600026e89e714540d07e200d59c9496be773b95fc39fe2495e8684216d88",
@@ -43,6 +48,18 @@ PROFILES = {
         "sha256": "9fce5e31cc458a6e5752843c7b32f2f3c523efffdc65fad2031208fc0495c8b2",
         "executable": "bin/slangc.exe",
     },
+    "windows-llvm-mingw-arm64": {
+        "archive": "slang-2026.23-windows-aarch64.zip",
+        "sha256": "1305277cb0632326792cd4d57046ad08ad1588bc17d3d56e1a8183df3f7fc855",
+        "executable": "bin/slangc.exe",
+    },
+}
+HOST_PROFILES = {
+    "linux-x64": "linux-clang-x64",
+    "linux-arm64": "linux-clang-arm64",
+    "macos-arm64": "macos-clang-arm64",
+    "windows-x64": "windows-llvm-mingw-x64",
+    "windows-arm64": "windows-llvm-mingw-arm64",
 }
 
 
@@ -115,52 +132,61 @@ def export_environment(executable, lock):
             output.write(f"{name}={value}\n")
 
 
+def bundle_lock(sdk, profile_name):
+    profile = PROFILES[profile_name]
+    files = runtime_files(sdk)
+    if not any(entry["path"] == profile["executable"] for entry in files):
+        raise RuntimeError(f"Slang bundle lacks {profile['executable']}")
+    return {
+        "schema": 1,
+        "host_profile": profile_name,
+        "slang": {
+            "repository": "shader-slang/slang",
+            "version": VERSION,
+            "archive": profile["archive"],
+            "archive_sha256": profile["sha256"],
+            "files": files,
+        },
+        "native_libraries": {"vcpkg_baseline": VCPKG_BASELINE, **NATIVE_LIBRARIES},
+    }
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--sdk", required=True, type=pathlib.Path)
     parser.add_argument("--archives", required=True, type=pathlib.Path)
-    parser.add_argument("--profile", required=True, choices=PROFILES)
+    parser.add_argument("--host", help="Slate host OS and architecture")
+    parser.add_argument("--profile", choices=PROFILES, help="override the host profile")
     parser.add_argument("--export-env", action="store_true")
     args = parser.parse_args()
-    args.sdk = args.sdk.resolve()
-    args.archives = args.archives.resolve()
-    if args.sdk.exists():
-        raise RuntimeError(f"Slang SDK destination already exists: {args.sdk}")
-    args.sdk.parent.mkdir(parents=True, exist_ok=True)
-    args.archives.mkdir(parents=True, exist_ok=True)
-    profile = PROFILES[args.profile]
-    archive = acquire_archive(args.archives, profile)
-    with tempfile.TemporaryDirectory(prefix="gcanvas-slang-", dir=args.sdk.parent) as temporary:
-        stage = pathlib.Path(temporary) / "sdk"
-        stage.mkdir()
-        extract_archive(archive, stage)
-        files = runtime_files(stage)
-        if not any(entry["path"] == profile["executable"] for entry in files):
-            raise RuntimeError(f"Slang bundle lacks {profile['executable']}")
-        receipt = {
-            "schema": 1,
-            "host_profile": args.profile,
-            "slang": {
-                "repository": "shader-slang/slang",
-                "version": VERSION,
-                "archive": archive.name,
-                "archive_sha256": profile["sha256"],
-                "files": files,
-            },
-            "native_libraries": {
-                "vcpkg_baseline": VCPKG_BASELINE,
-                **NATIVE_LIBRARIES,
-            },
-        }
-        (stage / "toolchain-lock.json").write_text(
-            json.dumps(receipt, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-        stage.rename(args.sdk)
-    executable = args.sdk / profile["executable"]
-    lock = args.sdk / "toolchain-lock.json"
+    profile_name = args.profile or HOST_PROFILES.get(args.host)
+    if profile_name is None:
+        parser.error("No default Slang bundle for this host. Select a --profile.")
+    sdk = args.sdk.resolve()
+    lock = sdk / "toolchain-lock.json"
+    profile = PROFILES[profile_name]
+    if sdk.exists():
+        receipt = bundle_lock(sdk, profile_name)
+        if json.loads(lock.read_text(encoding="utf-8")) != receipt:
+            raise RuntimeError(f"Slang SDK differs from its lock: {lock}")
+    else:
+        archives = args.archives.resolve()
+        sdk.parent.mkdir(parents=True, exist_ok=True)
+        archives.mkdir(parents=True, exist_ok=True)
+        archive = acquire_archive(archives, profile)
+        with tempfile.TemporaryDirectory(prefix="gcanvas-slang-", dir=sdk.parent) as temporary:
+            stage = pathlib.Path(temporary) / "sdk"
+            stage.mkdir()
+            extract_archive(archive, stage)
+            receipt = bundle_lock(stage, profile_name)
+            (stage / lock.name).write_text(
+                json.dumps(receipt, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+            stage.rename(sdk)
+    executable = sdk / profile["executable"]
     if args.export_env:
         export_environment(executable, lock)
     print(json.dumps({"executable": executable.as_posix(),
-                      "lock": lock.as_posix(), "runtime_files": len(files),
+                      "lock": lock.as_posix(), "runtime_files": len(receipt["slang"]["files"]),
                       "archive_sha256": profile["sha256"]}, indent=2))
 
 

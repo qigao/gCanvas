@@ -62,6 +62,15 @@ fn distance_to_shape(point: vec2f, half_size: vec2f, radii: vec4f, ellipse: bool
     let distance = distance_to_shape(point, half_size, input.radii, ellipse);
     let aa = max(fwidth(distance) * 0.5, 0.001);
     if kind == 0.0 {
+        if input.effect.x == 3.0 {
+            let sd = max(min(pixel.r, pixel.g), min(max(pixel.r, pixel.g), pixel.b));
+            let tex_size = vec2f(textureDimensions(image, 0));
+            let unit_range = vec2f(input.effect.y) / max(tex_size, vec2f(1.0));
+            let screen_tex_size = vec2f(1.0) / max(fwidth(input.uv), vec2f(1e-6));
+            let screen_px_range = max(0.5 * dot(unit_range, screen_tex_size), 1.0);
+            let cov = clamp(screen_px_range * (sd - 0.5) + 0.5, 0.0, 1.0);
+            return vec4f(input.color.rgb, cov * input.color.a);
+        }
         let tint = select(input.color.rgb, vec3f(1.0), input.effect.x == 1.0);
         let source = select(pixel.rgb, vec3f(1.0), input.effect.x == 2.0);
         return vec4f(source * tint, pixel.a * input.color.a);

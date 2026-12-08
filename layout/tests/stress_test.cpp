@@ -1,9 +1,9 @@
 #include "graphlayout/stress.h"
+#include "tinytest.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
-#include <iostream>
 #include <map>
 #include <stdexcept>
 #include <string>
@@ -13,14 +13,6 @@
 using namespace graphlayout;
 
 namespace {
-void check(bool ok, const char* message) {
-    if (!ok) throw std::runtime_error(message);
-}
-void near(double a, double b, double tolerance, const char* message) {
-    if (!std::isfinite(a) || std::abs(a - b) > tolerance)
-        throw std::runtime_error(std::string(message) + ": " + std::to_string(a) +
-                                 " vs " + std::to_string(b));
-}
 
 struct Fixture { Graph graph; Layout seed; };
 Fixture fixture(std::vector<Node> nodes,
@@ -40,7 +32,7 @@ StressResult run(const Fixture& f, const ProjectionConstraints& constraints = {}
                  const StressOptions& options = {}) {
     StressResult result;
     const auto status = layout_stress_gradient(f.graph, f.seed, constraints, result, options);
-    if (!status) throw std::runtime_error("layout_stress: " + status.message);
+    if (!status) check(false, "%s", (std::string("layout_stress: " + status.message)).c_str());
     check(result.layout.nodes.size() == f.graph.nodes.size(), "original index mapping");
     for (std::size_t i = 0; i < result.layout.nodes.size(); ++i) {
         const auto& a = result.layout.nodes[i];
@@ -53,18 +45,16 @@ StressResult run(const Fixture& f, const ProjectionConstraints& constraints = {}
     check(result.initial.pairs == result.final.pairs, "pair set invariant");
     check(result.accepted_objectives.size() == result.accepted_steps + 1,
           "energy trace includes exactly accepted steps");
-    near(result.accepted_objectives.front(), result.initial.value, 0.0,
-         "initial trace energy");
-    near(result.accepted_objectives.back(), result.final.value, 1e-10 *
-         std::max(1.0, result.final.value), "final trace energy");
+    check_within(result.accepted_objectives.front(), result.initial.value, 0.0);
+    check_within(result.accepted_objectives.back(), result.final.value, 1e-10 *
+         std::max(1.0, result.final.value));
     for (std::size_t i = 1; i < result.accepted_objectives.size(); ++i)
         check(result.accepted_objectives[i] < result.accepted_objectives[i - 1],
               "objective strictly decreases at each accepted step");
     StressEvaluation external;
     check(static_cast<bool>(evaluate_stress(f.graph, result.layout, external, options)),
           "separately evaluated objective must succeed");
-    near(result.final.value, external.value, 1e-10 * std::max(1.0, external.value),
-         "independent objective audit");
+    check_within(result.final.value, external.value, 1e-10 * std::max(1.0, external.value));
     return result;
 }
 
@@ -86,8 +76,9 @@ std::map<std::string,std::pair<double,double>> by_id(const Fixture& f, const Str
 }
 } // namespace
 
-int main() {
-    try {
+suite("graphlayout stress") {
+    it("lays out stress families deterministically") {
+
         {
             const Fixture f = fixture({}, {}, {});
             const auto r = run(f);
@@ -102,10 +93,8 @@ int main() {
             check(result.accepted_steps >= 1, "long spring must be shortened by descent");
             check(result.final.value < 1e-5 * result.initial.value,
                   "two-node stress approaches analytic optimum");
-            near(result.layout.nodes[1].x - result.layout.nodes[0].x, 80.0, 0.1,
-                 "two-node equilibrium distance");
-            near(result.layout.nodes[0].x + result.layout.nodes[1].x, 300.0, 1e-7,
-                 "unconstrained center of mass preserved");
+            check_within(result.layout.nodes[1].x - result.layout.nodes[0].x, 80.0, 0.1);
+            check_within(result.layout.nodes[0].x + result.layout.nodes[1].x, 300.0, 1e-7);
         }
         {
             // A->B->C shortest-path stress includes the A-C distance 2*L.
@@ -129,10 +118,8 @@ int main() {
                   "three-cycle stress descent");
             const auto pa=by_id(f,a), pb=by_id(g,b);
             for (const auto& entry:pa) {
-                near(entry.second.first,pb.at(entry.first).first,1e-7,
-                     "input node/edge permutation stable x");
-                near(entry.second.second,pb.at(entry.first).second,1e-7,
-                     "input node/edge permutation stable y");
+                check_within(entry.second.first, pb.at(entry.first).first, 1e-7);
+                check_within(entry.second.second, pb.at(entry.first).second, 1e-7);
             }
         }
         {
@@ -145,9 +132,9 @@ int main() {
             cs.alignments.push_back({ProjectionAxis::Y,0,1,0.0});
             cs.separations.push_back({ProjectionAxis::X,0,1,14.0});
             auto r=run(f,cs);
-            near(r.layout.nodes[0].x,0,0,"pinned top-left x exact");
-            near(r.layout.nodes[0].y,0,0,"pinned top-left y exact");
-            near(r.layout.nodes[1].y,0,1e-6,"aligned centers remain exact");
+            check_within(r.layout.nodes[0].x, 0, 0);
+            check_within(r.layout.nodes[0].y, 0, 0);
+            check_within(r.layout.nodes[1].y, 0, 1e-6);
             check(r.layout.nodes[1].x>=34-1e-6,"hard min separation maintained");
             check_no_overlap(r.layout,8);
         }
@@ -158,8 +145,8 @@ int main() {
                            {{0,0},{300,450},{200,0}},{{0,2}});
             ProjectionConstraints c; c.avoid_overlaps=false;
             auto r=run(f,c);
-            near(r.layout.nodes[1].x,300,0,"disconnected isolated x stable");
-            near(r.layout.nodes[1].y,450,0,"disconnected isolated y stable");
+            check_within(r.layout.nodes[1].x, 300, 0);
+            check_within(r.layout.nodes[1].y, 450, 0);
         }
         {
             auto f=fixture({{"a",12,12},{"b",12,12}},{{0,0},{0,0}},{{0,1}});
@@ -236,10 +223,5 @@ int main() {
             }
             check(successes == 40, "deterministic graph-family count");
         }
-        std::cout << "stress: all checks passed\n";
-        return EXIT_SUCCESS;
-    } catch (const std::exception& e) {
-        std::cerr << "stress: " << e.what() << '\n';
-        return EXIT_FAILURE;
     }
 }

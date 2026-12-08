@@ -1259,6 +1259,7 @@ namespace gcanvas
 
         LayerPixelRect result{};
         const auto codepoints = detail::decode_utf8(text);
+        font.ensure_glyphs(codepoints);
         detail::visit_glyph_placements(font.get_characters(), font.get_line_height(),
             font_size, x, y, codepoints,
             [&](const character&, float gx, float gy, float width, float height)

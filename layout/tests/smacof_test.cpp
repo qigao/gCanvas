@@ -1,9 +1,9 @@
 #include "graphlayout/stress.h"
+#include "tinytest.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
-#include <iostream>
 #include <map>
 #include <stdexcept>
 #include <string>
@@ -13,19 +13,16 @@
 using namespace graphlayout;
 
 namespace {
-void require(bool ok, const char* what) {
-    if (!ok) throw std::runtime_error(what);
-}
 void close(double actual, double expected, double tol, const char* what) {
     if (!std::isfinite(actual) || std::abs(actual - expected) > tol)
-        throw std::runtime_error(std::string(what) + ": " + std::to_string(actual) +
-                                 " vs " + std::to_string(expected));
+        check(false, "%s", (std::string(std::string(what) + ": " + std::to_string(actual) +
+                                 " vs " + std::to_string(expected))).c_str());
 }
 struct Fixture { Graph graph; Layout seed; };
 Fixture fixture(std::vector<Node> nodes,
                 const std::vector<std::pair<double, double>>& centers,
                 std::vector<Edge> edges) {
-    require(nodes.size() == centers.size(), "fixture size mismatch");
+    check(nodes.size() == centers.size(), "fixture size mismatch");
     Fixture f;
     f.graph.nodes = std::move(nodes);
     f.graph.edges = std::move(edges);
@@ -48,36 +45,34 @@ StressResult solve(const Fixture& f, const ProjectionConstraints& c,
     StressResult result;
     const auto status = layout_stress_smacof(f.graph, f.seed, c, result, o);
     if (!status)
-        throw std::runtime_error("SMACOF failed: " + status.message);
-    require(result.layout.nodes.size() == f.graph.nodes.size(), "graph size preserved");
-    require(result.initial.pairs == result.final.pairs, "pair count preserved");
-    require(result.linear_solves == result.majorizer_improvements.size(),
+        check(false, "%s", (std::string("SMACOF failed: " + status.message)).c_str());
+    check(result.layout.nodes.size() == f.graph.nodes.size(), "graph size preserved");
+    check(result.initial.pairs == result.final.pairs, "pair count preserved");
+    check(result.linear_solves == result.majorizer_improvements.size(),
             "majorization trace matches linear solves");
-    require(result.linear_iterations <= 2 * result.linear_solves * o.max_linear_iterations,
+    check(result.linear_iterations <= 2 * result.linear_solves * o.max_linear_iterations,
             "linear iterations are within explicit resource budget");
-    require(result.accepted_objectives.size() == result.accepted_steps + 1,
+    check(result.accepted_objectives.size() == result.accepted_steps + 1,
             "energy trace contains accepted steps only");
-    close(result.accepted_objectives.front(), result.initial.value, 0, "initial energy audit");
-    close(result.accepted_objectives.back(), result.final.value,
-          1e-10 * std::max(1.0, result.final.value), "final energy audit");
+    check_within(result.accepted_objectives.front(), result.initial.value, 0);
+    check_within(result.accepted_objectives.back(), result.final.value, 1e-10 * std::max(1.0, result.final.value));
     for (std::size_t i = 1; i < result.accepted_objectives.size(); ++i)
-        require(result.accepted_objectives[i] < result.accepted_objectives[i-1],
+        check(result.accepted_objectives[i] < result.accepted_objectives[i-1],
                 "every accepted SMACOF step must decrease actual energy");
     for (const auto improvement : result.majorizer_improvements)
-        require(std::isfinite(improvement) && improvement >= 0,
+        check(std::isfinite(improvement) && improvement >= 0,
                 "every quadratic majorizer step must be non-increasing");
     StressEvaluation external;
-    require(static_cast<bool>(evaluate_stress(f.graph, result.layout, external, o)),
+    check(static_cast<bool>(evaluate_stress(f.graph, result.layout, external, o)),
             "independent stress audit");
-    close(external.value, result.final.value,
-          1e-10 * std::max(1.0, external.value), "independent energy agreement");
+    check_within(external.value, result.final.value, 1e-10 * std::max(1.0, external.value));
     for (std::size_t i = 0; i < f.graph.nodes.size(); ++i) {
         const auto& p = result.layout.nodes[i];
         const auto& original = f.seed.nodes[i];
-        require(std::isfinite(p.x) && std::isfinite(p.y), "finite geometry");
-        require(p.rank == original.rank && p.scc == original.scc,
+        check(std::isfinite(p.x) && std::isfinite(p.y), "finite geometry");
+        check(p.rank == original.rank && p.scc == original.scc,
                 "graph metadata remains unchanged");
-        require(p.width == original.width && p.height == original.height,
+        check(p.width == original.width && p.height == original.height,
                 "node dimensions remain unchanged");
     }
     return result;
@@ -94,7 +89,7 @@ void verify_no_overlap(const Layout& layout, double clearance) {
         for (std::size_t j = i + 1; j < layout.nodes.size(); ++j) {
             const auto& a = layout.nodes[i];
             const auto& b = layout.nodes[j];
-            require(a.x + a.width + clearance <= b.x + 1e-6 ||
+            check(a.x + a.width + clearance <= b.x + 1e-6 ||
                     b.x + b.width + clearance <= a.x + 1e-6 ||
                     a.y + a.height + clearance <= b.y + 1e-6 ||
                     b.y + b.height + clearance <= a.y + 1e-6,
@@ -103,12 +98,13 @@ void verify_no_overlap(const Layout& layout, double clearance) {
 }
 }
 
-int main() {
-    try {
+suite("graphlayout smacof") {
+    it("converges on stress-majorized placement") {
+
         {
             auto f = fixture({}, {}, {});
             auto result = solve(f, {}, smacof());
-            require(result.layout.nodes.empty() && result.linear_solves == 0,
+            check(result.layout.nodes.empty() && result.linear_solves == 0,
                     "empty graph has no linear system");
         }
         {
@@ -118,13 +114,10 @@ int main() {
             ProjectionConstraints c; c.avoid_overlaps = false;
             StressOptions o = smacof(); o.max_iterations = 1;
             const auto majorized = solve(f, c, o);
-            close(majorized.final.value, 0.0, 1e-12, "two-node SMACOF optimum");
-            close(majorized.layout.nodes[1].x - majorized.layout.nodes[0].x, 80.0,
-                  1e-9, "analytic inter-node separation");
-            close(majorized.layout.nodes[0].x + majorized.layout.nodes[1].x,
-                  f.seed.nodes[0].x + f.seed.nodes[1].x, 1e-9,
-                  "unpinned component centroid preserved");
-            require(majorized.linear_solves == 1 && majorized.accepted_steps == 1,
+            check_within(majorized.final.value, 0.0, 1e-12);
+            check_within(majorized.layout.nodes[1].x - majorized.layout.nodes[0].x, 80.0, 1e-9);
+            check_within(majorized.layout.nodes[0].x + majorized.layout.nodes[1].x, f.seed.nodes[0].x + f.seed.nodes[1].x, 1e-9);
+            check(majorized.linear_solves == 1 && majorized.accepted_steps == 1,
                     "one majorization step was accepted");
         }
         {
@@ -134,12 +127,11 @@ int main() {
                              {{10,0},{400,60},{80,290}}, {{0,1},{1,2}});
             ProjectionConstraints c; c.avoid_overlaps = false;
             const auto a = solve(f,c,smacof());
-            require(a.initial.pairs == 3 && a.final.value < a.initial.value * 0.02,
+            check(a.initial.pairs == 3 && a.final.value < a.initial.value * 0.02,
                     "three-node graph-distance stress converges");
             for (auto& p : f.seed.nodes) {p.x+=200; p.y-=300;}
             const auto b=solve(f,c,smacof());
-            close(a.final.value, b.final.value, 1e-8 * std::max(1.0,a.final.value),
-                  "translation does not alter stress energy");
+            check_within(a.final.value, b.final.value, 1e-8 * std::max(1.0,a.final.value));
         }
         {
             auto f = fixture({{"a",10,10},{"b",10,10},{"c",10,10}},
@@ -150,10 +142,8 @@ int main() {
             auto a=solve(f,c,smacof()), b=solve(g,c,smacof());
             const auto by_a=points(f,a), by_b=points(g,b);
             for (const auto& kv : by_a) {
-                close(kv.second.first, by_b.at(kv.first).first, 1e-7,
-                      "permutation stable x");
-                close(kv.second.second, by_b.at(kv.first).second, 1e-7,
-                      "permutation stable y");
+                check_within(kv.second.first, by_b.at(kv.first).first, 1e-7);
+                check_within(kv.second.second, by_b.at(kv.first).second, 1e-7);
             }
         }
         {
@@ -166,10 +156,10 @@ int main() {
             c.alignments.push_back({ProjectionAxis::Y,0,1,0});
             c.separations.push_back({ProjectionAxis::X,0,1,14});
             const auto r=solve(f,c,smacof());
-            close(r.layout.nodes[0].x,0.0,0,"exact hard pin x");
-            close(r.layout.nodes[0].y,0.0,0,"exact hard pin y");
-            close(r.layout.nodes[1].y,0.0,1e-6,"hard center alignment");
-            require(r.layout.nodes[1].x >= 34.0-1e-6, "hard minimum gap");
+            check_within(r.layout.nodes[0].x, 0.0, 0);
+            check_within(r.layout.nodes[0].y, 0.0, 0);
+            check_within(r.layout.nodes[1].y, 0.0, 1e-6);
+            check(r.layout.nodes[1].x >= 34.0-1e-6, "hard minimum gap");
             verify_no_overlap(r.layout,8.0);
         }
         {
@@ -177,17 +167,17 @@ int main() {
                              {{8,8},{350,430},{208,8}}, {{0,2}});
             ProjectionConstraints c; c.avoid_overlaps=false;
             const auto r=solve(f,c,smacof());
-            close(r.layout.nodes[1].x,f.seed.nodes[1].x,0,"isolated node stable x");
-            close(r.layout.nodes[1].y,f.seed.nodes[1].y,0,"isolated node stable y");
+            check_within(r.layout.nodes[1].x, f.seed.nodes[1].x, 0);
+            check_within(r.layout.nodes[1].y, f.seed.nodes[1].y, 0);
         }
         {
             auto f = fixture({{"a",8,8},{"b",8,8}},{{15,15},{15,15}},{{0,1}});
             ProjectionConstraints c; c.avoid_overlaps=false;
             StressResult rejected;
-            require(layout_stress_smacof(f.graph,f.seed,c,rejected,smacof()).error ==
+            check(layout_stress_smacof(f.graph,f.seed,c,rejected,smacof()).error ==
                     StressError::InvalidGeometry,
                     "undefined coincident centers fail rather than jitter");
-            require(rejected.layout.nodes.empty(), "failure returns empty result");
+            check(rejected.layout.nodes.empty(), "failure returns empty result");
             c.avoid_overlaps=true;
             const auto r=solve(f,c,smacof());
             verify_no_overlap(r.layout,8.0);
@@ -204,13 +194,13 @@ int main() {
             ProjectionConstraints c; c.avoid_overlaps=false;
             StressResult rejected;
             const auto failed=layout_stress_smacof(f.graph,f.seed,c,rejected,o);
-            require(failed.error==StressError::LinearSolveLimit,
+            check(failed.error==StressError::LinearSolveLimit,
                     "linear solver budget exhaustion must be typed");
-            require(rejected.accepted_objectives.empty() && rejected.layout.nodes.empty(),
+            check(rejected.accepted_objectives.empty() && rejected.layout.nodes.empty(),
                     "linear solver exhaustion is transactional");
             o.max_linear_iterations=384;
             const auto ok=solve(f,c,o);
-            require(ok.final.value <= ok.initial.value, "budgeted CG recovers when expanded");
+            check(ok.final.value <= ok.initial.value, "budgeted CG recovers when expanded");
         }
         {
             // Deterministic cyclic and noncyclic graph stress qualification,
@@ -232,16 +222,11 @@ int main() {
                 ProjectionConstraints c; c.avoid_overlaps=false;
                 StressOptions o=smacof(); o.max_iterations=30;
                 const auto r=solve(f,c,o);
-                require(r.final.value <= r.initial.value + 1e-8,
+                check(r.final.value <= r.initial.value + 1e-8,
                         "bounded random family may not increase stress");
-                require(r.final.pairs==n*(n-1)/2,
+                check(r.final.pairs==n*(n-1)/2,
                         "all connected pairs should contribute");
             }
         }
-        std::cout << "smacof: all checks passed\n";
-        return EXIT_SUCCESS;
-    } catch (const std::exception& e) {
-        std::cerr << "smacof: " << e.what() << '\n';
-        return EXIT_FAILURE;
     }
 }
