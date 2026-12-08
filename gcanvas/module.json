@@ -29,7 +29,7 @@
     },
     "gcanvas_opengl": {
       "kind": "static",
-      "install": {},
+      "install": { "packageDeps": true },
       "when": { "config": ["release", "gpu", "sdk", "vulkan", "shader", "shader-vulkan"] },
       "sources": { "files": [
         "src/backends/gl/context_impl_gl.cpp",
@@ -81,7 +81,7 @@
     },
     "gcanvas_vulkan": {
       "kind": "static",
-      "install": {},
+      "install": { "packageDeps": true },
       "when": { "config": ["vulkan", "sdk", "shader-vulkan"] },
       "sources": { "files": [
         "src/backends/vulkan/context_impl_vulkan.cpp",
@@ -113,7 +113,7 @@
     },
     "gcanvas_window": {
       "kind": "static",
-      "install": {},
+      "install": { "packageDeps": true },
       "when": { "os": ["windows", "linux", "macos"], "config": ["release", "gpu", "sdk", "vulkan", "shader", "shader-vulkan"] },
       "sources": { "files": ["src/event.cpp", "src/window_impl.cpp"] },
       "public": { "deps": ["gcanvas_core", "gcanvas_opengl"] },
@@ -149,7 +149,7 @@
     },
     "gcanvas": {
       "kind": "header_only",
-      "install": {},
+      "install": { "packageDeps": true },
       "when": { "config": ["release", "gpu", "sdk", "vulkan", "svg", "gles", "shader-gles", "shader", "shader-vulkan"] },
       "public": { "deps": ["gcanvas_core"] },
       "variants": [

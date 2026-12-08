@@ -200,6 +200,7 @@ jobs:
           slate fs unpack $archive build/sdk-relocated
           if ($LASTEXITCODE -ne 0) { throw 'SDK relocation failed' }
           $env:GCANVAS_SDK_ROOT = (Resolve-Path -LiteralPath build/sdk-relocated).Path
+          $env:GCANVAS_SHADER_INPUT_ROOT = (Resolve-Path -LiteralPath "build/desktop-shader-sdk/$env:SLATE_PROFILE").Path
           if ($env:RUNNER_OS -eq 'Windows') {
             $vcpkgBin = "$env:GCANVAS_VCPKG_INSTALLED_DIR/$env:SDK_TRIPLET/bin"
             $env:PATH = ($env:PATH.Split(';') | Where-Object { $_.Replace('\','/') -ne $vcpkgBin }) -join ';'
