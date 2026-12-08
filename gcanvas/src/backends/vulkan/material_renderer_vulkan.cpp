@@ -311,7 +311,9 @@ void ContextImplVulkan::draw_image(float x, float y, float width, float height, 
                                   float src_width, float src_height, const Transform& transform)
 {
     const auto snapshot = shader_runtime_->snapshot(material);
-    if (local_layer_region_ && layer_depth_ != 0U && &material != default_image_material_)
+    // The fixed color matrix samples image UVs independent of the cropped target origin.
+    if (local_layer_region_ && layer_depth_ != 0U && &material != default_image_material_ &&
+        snapshot.shader->asset().identity() != shader::color_matrix_asset().identity())
         throw std::invalid_argument("Local effect capture does not admit custom image Material");
     enqueue_material_image(x, y, width, height, image, snapshot, src_x, src_y,
                             src_width, src_height, transform);

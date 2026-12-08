@@ -191,6 +191,85 @@ namespace
         return verified;
     }
 
+#if defined(GCANVAS_TEST_OPENGL)
+    void verify_rejected_image_update(GLFWwindow* window)
+    {
+        struct Host
+        {
+            GLFWwindow* window;
+            bool reject_update = false;
+        } host{window};
+        gcanvas::opengl::CreateInfo info{};
+        int width = 0;
+        int height = 0;
+        glfwGetFramebufferSize(window, &width, &height);
+        info.metrics.width = width;
+        info.metrics.height = height;
+        info.presentation = gcanvas::opengl::PresentationMode::External;
+        info.host.user_data = &host;
+        info.host.get_proc_address = [](void*, const char* name) {
+            return glfwGetProcAddress(name);
+        };
+        info.host.framebuffer_size = [](void* user_data, int* width, int* height) {
+            glfwGetFramebufferSize(static_cast<Host*>(user_data)->window, width, height);
+        };
+        struct RejectedUpdate {};
+        info.host.make_current = [](void* user_data) {
+            auto& host = *static_cast<Host*>(user_data);
+            if (host.reject_update)
+            {
+                host.reject_update = false;
+                throw RejectedUpdate{};
+            }
+            glfwMakeContextCurrent(host.window);
+        };
+
+        auto canvas = gcanvas::opengl::create_context(info);
+        const std::vector<std::uint8_t> red{255, 0, 0, 255};
+        const std::vector<std::uint8_t> green{0, 255, 0, 255};
+        auto& image = canvas->create_image(1, 1, 4, red.data(), red.size());
+        const auto* original_pixels = image.pixels().data();
+        if (!render_image_and_verify(*canvas, image, width, height, {255, 0, 0, 255}))
+            throw std::runtime_error("initial OpenGL image pixels differ");
+
+        host.reject_update = true;
+        bool rejected = false;
+        try
+        {
+            image.update_data(green.data(), green.size());
+        }
+        catch (const RejectedUpdate&)
+        {
+            rejected = true;
+        }
+        host.reject_update = false;
+        if (!rejected || image.pixels() != red || image.pixels().data() != original_pixels)
+            throw std::runtime_error("rejected OpenGL upload changed retained CPU pixels");
+        if (!render_image_and_verify(*canvas, image, width, height, {255, 0, 0, 255}))
+            throw std::runtime_error("rejected OpenGL upload changed the texture");
+
+        bool invalid_span = false;
+        try
+        {
+            image.update_data(green.data(), green.size() - 1);
+        }
+        catch (const std::invalid_argument&)
+        {
+            invalid_span = true;
+        }
+        if (!invalid_span || image.pixels() != red || image.pixels().data() != original_pixels)
+            throw std::runtime_error("invalid update span changed retained CPU pixels");
+        image.update_data(image.pixels().data(), image.pixels().size());
+        if (image.pixels() != red)
+            throw std::runtime_error("aliased OpenGL update changed its source pixels");
+
+        image.update_data(green.data(), green.size());
+        if (image.pixels() != green ||
+            !render_image_and_verify(*canvas, image, width, height, {0, 255, 0, 255}))
+            throw std::runtime_error("OpenGL image retry failed to commit both copies");
+    }
+#endif
+
     std::array<std::uint8_t, 4> sample_pixel(const std::vector<std::uint8_t>& pixels,
                                              const std::string& backend, int width, int height,
                                              int x, int y)
@@ -1619,6 +1698,7 @@ int main(int argc, char** argv)
         {
             auto* native = static_cast<gcanvas::WindowImpl*>(window.get());
             glfwMakeContextCurrent(native->_glfw_window);
+            verify_rejected_image_update(native->_glfw_window);
             gcanvas::test::verify_capture_pixels([](gcanvas::TargetAlphaMode mode,
                                                     gcanvas::test::CaptureExtent& extent,
                                                     const gcanvas::ResourceLimits& limits) {

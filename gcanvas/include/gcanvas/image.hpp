@@ -44,6 +44,8 @@ namespace gcanvas
         const std::vector<std::uint8_t>& pixels() const noexcept { return _pixels; }
         void set_name(std::string name);
 
+        // Retains the original CPU pixels if validation or the owning backend throws.
+        // The source may alias the currently retained pixels.
         void update_data(const unsigned char* data, std::size_t size);
         // Writes the retained CPU-side pixels; GPU-side updates must first be synchronized by the
         // owning backend.
