@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>gCanvas WebGPU demo</title>
+  <link rel="icon" href="data:,">
+  <style>
+    body { margin: 24px; background: #0f172a; color: #e2e8f0; font: 16px system-ui; }
+    canvas { display: block; max-width: 100%; height: auto; }
+    #status[data-state="error"] { color: #fda4af; }
+  </style>
+</head>
+<body>
+  <canvas id="canvas" width="640" height="320" aria-label="gCanvas rendering examples">
+    gCanvas WebGPU demo
+  </canvas>
+  <p id="status" role="status">Starting WebGPU…</p>
+  <noscript>The WebGPU demo requires JavaScript.</noscript>
+  <script>
+    var Module = {};
+    (() => {
+      const status = document.getElementById("status");
+      const reportError = (message) => {
+        if (status.dataset.state === "error") return;
+        status.dataset.state = "error";
+        status.textContent = message;
+      };
+      const loadError = (detail) => {
+        if (location.protocol === "file:" && document.querySelector("script[src]")) {
+          reportError("This split build needs localhost. Serve the build directory over HTTP or rebuild without --split.");
+        } else {
+          reportError("Could not load the WebGPU demo. " + detail);
+        }
+      };
+      Module.onAbort = (reason) => loadError(String(reason));
+      window.addEventListener("error", (event) => {
+        if (event.target instanceof HTMLScriptElement) {
+          loadError("The JavaScript loader could not be opened.");
+        } else if (event.message) {
+          reportError(event.message);
+        }
+      }, true);
+      window.addEventListener("unhandledrejection", (event) => {
+        reportError(event.reason?.message || String(event.reason));
+      });
+    })();
+  </script>
+  {{{ SCRIPT }}}
+</body>
+</html>

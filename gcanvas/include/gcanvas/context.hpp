@@ -33,7 +33,8 @@ namespace gcanvas
     {
         OpenGL,
         OpenGLES,
-        Vulkan
+        Vulkan,
+        WebGPU
     };
 
     // The fragment ABI remains straight RGBA. This selects destination alpha
@@ -469,6 +470,7 @@ namespace gcanvas
         // Vulkan (Shader/Material enabled): bounded nested/sequential groups
         // on linear RGBA8/BGRA8 managed windows or premultiplied external targets.
         // Managed window resources are retained per completed frame slot.
+        // WebGPU: bounded nested scopes on the browser canvas.
         // Unsupported targets, unbalanced scopes and exhausted limits fail
         // explicitly. No CPU readback or ordinary Image exposure.
         virtual LayerLimits layer_limits() const noexcept { return {}; }

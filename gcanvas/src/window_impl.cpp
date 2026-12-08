@@ -1018,6 +1018,9 @@ namespace gcanvas
 #else
             throw std::logic_error("gCanvas was built without the Vulkan backend");
 #endif
+        case Backend::OpenGLES:
+        case Backend::WebGPU:
+            throw std::logic_error("gCanvas::Window requires a GLFW backend");
         }
 #ifdef _WIN32
         impl->_ime = std::make_unique<detail::Win32Ime>(
@@ -1076,6 +1079,11 @@ namespace gcanvas
         {
             throw std::invalid_argument(
                 "OpenGLES requires an external platform host; gCanvas::Window uses GLFW");
+        }
+        if (_backend == Backend::WebGPU)
+        {
+            throw std::invalid_argument(
+                "WebGPU requires an HTML canvas. Use gcanvas::webgpu::create_context.");
         }
 #ifndef GCANVAS_HAS_OPENGL
         if (_backend == Backend::OpenGL)

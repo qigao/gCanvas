@@ -12,6 +12,11 @@
   ],
   "defaultPreset": "release",
   "tools": {
+    "build-webgpu": {
+      "program": "python",
+      "args": ["$root/gcanvas/tools/build_webgpu.py"],
+      "description": "Build the gCanvas WebGPU library and browser demo with Emscripten and Ninja"
+    },
     "restore-dependencies": {
       "program": "${envPath:GCANVAS_VCPKG_ROOT}/vcpkg${host:exe}",
       "args": [
