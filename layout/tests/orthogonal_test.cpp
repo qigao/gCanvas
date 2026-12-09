@@ -44,6 +44,49 @@ bool equal(const Routes& a, const Routes& b) {
 }
 
 suite("graphlayout orthogonal routing") {
+    it("routes through a sparse part of a large visibility grid") {
+        Layout layout;
+        for (std::size_t i = 0; i < 250; ++i) {
+            const double position = static_cast<double>(i) * 100;
+            layout.nodes.push_back({position, position, 20, 20});
+        }
+        const std::vector<RouteRequest> requests{{{0, Side::East}, {1, Side::West}}};
+        Routes routes, repeat;
+        check(static_cast<bool>(route_orthogonal(layout, requests, routes)), "default budget");
+        check_valid(layout, requests, routes);
+        check(routes.edges[0].points.size() == 4, "shortest route has two bends");
+
+        RouteOptions options;
+        options.max_grid_vertices = 64;
+        check(static_cast<bool>(route_orthogonal(layout, requests, repeat, options)),
+              "only discovered vertices consume the budget");
+        check(equal(routes, repeat), "sparse search preserves deterministic tie resolution");
+
+        options.max_grid_vertices = 1;
+        check(route_orthogonal(layout, requests, repeat, options).error == RouteError::CapacityExceeded,
+              "discovered vertex budget still bounds the search");
+        check(repeat.edges.empty(), "budget failure clears previous routes");
+    }
+
+    it("classifies node and route limits consistently in routing and validation") {
+        const auto layout = boxes({{0, 0, 40, 40}, {120, 0, 40, 40}});
+        const std::vector<RouteRequest> requests{{{0}, {1}}, {{1}, {0}}};
+        Routes routes, result;
+        check(static_cast<bool>(route_orthogonal(layout, requests, routes)), "valid baseline routes");
+
+        RouteOptions options;
+        options.max_nodes = 1;
+        check(route_orthogonal(layout, requests, result, options).error == RouteError::CapacityExceeded);
+        check(validate_orthogonal_routes(layout, requests, routes, options).error ==
+              RouteError::CapacityExceeded);
+
+        options = {};
+        options.max_routes = 1;
+        check(route_orthogonal(layout, requests, result, options).error == RouteError::CapacityExceeded);
+        check(validate_orthogonal_routes(layout, requests, routes, options).error ==
+              RouteError::CapacityExceeded);
+    }
+
     it("keeps every routed edge geometrically valid") {
 
         {

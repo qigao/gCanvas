@@ -3,11 +3,10 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
-#include <cstdint>
 #include <limits>
-#include <numeric>
 #include <queue>
 #include <string>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -15,7 +14,7 @@ namespace graphlayout {
 namespace {
 
 constexpr double kLimit = 1.0e11;
-constexpr std::size_t kDirs = 5; // 0..3: E,S,W,N; 4: initial state
+constexpr std::size_t kDirs = 4; // E, S, W, N
 constexpr std::size_t kNoParent = std::numeric_limits<std::size_t>::max();
 
 struct Rect {
@@ -41,8 +40,7 @@ bool valid_options(const RouteOptions& o) {
            o.max_grid_vertices <= std::numeric_limits<std::size_t>::max() / kDirs;
 }
 
-bool valid_placement(const Layout& layout, std::size_t max_nodes) {
-    if (layout.nodes.size() > max_nodes) return false;
+bool valid_placement(const Layout& layout) {
     for (const auto& n : layout.nodes) {
         if (!number_ok(n.x) || !number_ok(n.y) || !number_ok(n.width) ||
             !number_ok(n.height) || n.width <= 0 || n.height <= 0 ||
@@ -157,6 +155,12 @@ struct StepLess {
     }
 };
 
+struct SearchState {
+    double cost = std::numeric_limits<double>::infinity();
+    std::size_t predecessor = kNoParent;
+    bool closed = false;
+};
+
 void simplify(std::vector<Point>& p) {
     std::vector<Point> compact;
     compact.reserve(p.size());
@@ -195,10 +199,9 @@ RouteStatus route_one(const Layout& l, const std::vector<Rect>& inflated,
     xs.push_back(src.stub.x); xs.push_back(dst.stub.x);
     ys.push_back(src.stub.y); ys.push_back(dst.stub.y);
     sorted_unique(xs); sorted_unique(ys);
-    if (xs.empty() || ys.empty() || xs.size() > opt.max_grid_vertices / ys.size())
-        return fail(RouteError::CapacityExceeded, "orthogonal visibility grid exceeds configured capacity", route_index);
     const std::size_t cols = xs.size(), rows = ys.size();
-    const std::size_t vertices = cols * rows;
+    if (cols > std::numeric_limits<std::size_t>::max() / kDirs / rows)
+        return fail(RouteError::CapacityExceeded, "orthogonal visibility grid index overflow", route_index);
 
     auto exact_index = [](const std::vector<double>& sorted, double value) {
         auto it = std::lower_bound(sorted.begin(), sorted.end(), value);
@@ -216,44 +219,37 @@ RouteStatus route_one(const Layout& l, const std::vector<Rect>& inflated,
     if (!valid(src.stub) || !valid(dst.stub))
         return fail(RouteError::NoPath, "terminal stub lies inside an inflated obstacle", route_index);
 
-    const std::size_t states = vertices * kDirs;
-    const double infinity = std::numeric_limits<double>::infinity();
-    std::vector<double> cost(states, infinity);
-    std::vector<std::size_t> predecessor(states, kNoParent);
-    std::vector<unsigned char> closed(states, 0);
-    std::vector<signed char> valid_cache(vertices, -1);
-    auto is_valid = [&](std::size_t v) {
-        auto& c = valid_cache[v];
-        if (c == -1) c = valid(point_of(v)) ? 1 : 0;
-        return c != 0;
-    };
+    // Keep the full coordinate grid implicit. Linear indices preserve row-major
+    // tie breaking, while only vertices reached by A* need storage.
+    std::unordered_map<std::size_t, std::array<SearchState, kDirs>> reached;
     auto heuristic = [&](std::size_t v) {
         const Point p = point_of(v);
         return std::abs(p.x - dst.stub.x) + std::abs(p.y - dst.stub.y);
     };
     std::priority_queue<Step, std::vector<Step>, StepLess> pending;
-    const std::size_t initial = state_of(start, outward_dir(src.side));
-    cost[initial] = 0;
+    const std::size_t source_outward = outward_dir(src.side);
+    const std::size_t target_outward = outward_dir(dst.side);
+    const std::size_t target_inward = (target_outward + 2) % kDirs;
+    const std::size_t initial = state_of(start, source_outward);
+    reached[start][source_outward].cost = 0;
     pending.push({heuristic(start), 0, initial});
     std::size_t iterations = 0;
     std::size_t winner = kNoParent;
-    double best_total = infinity;
-    const std::size_t source_outward = outward_dir(src.side);
-    const std::size_t target_outward = outward_dir(dst.side);
-    const std::size_t target_inward = (target_outward + 2) % 4;
+    double best_total = std::numeric_limits<double>::infinity();
     while (!pending.empty()) {
         if (++iterations > opt.max_expansions)
             return fail(RouteError::CapacityExceeded, "orthogonal A* expansion capacity exceeded", route_index);
         const Step step = pending.top(); pending.pop();
         if (step.f > best_total) break; // Admissible heuristic bounds all remaining goal costs.
         const std::size_t state = step.state, v = state / kDirs;
-        if (closed[state] || step.g != cost[state]) continue;
-        closed[state] = 1;
+        const std::size_t entering = state % kDirs;
+        auto& current = reached.at(v)[entering];
+        if (current.closed || step.g != current.cost) continue;
+        current.closed = true;
         if (v == goal) {
-            const std::size_t entering = state % kDirs;
             // A terminal cannot be approached from inside its own rectangle.
             if (entering != target_outward) {
-                const double complete = cost[state] +
+                const double complete = step.g +
                     (entering == target_inward ? 0.0 : opt.bend_penalty);
                 if (complete < best_total ||
                     (complete == best_total && state < winner)) {
@@ -271,22 +267,29 @@ RouteStatus route_one(const Layout& l, const std::vector<Rect>& inflated,
                                                 y + 1 < rows ? v + cols : v,
                                                 x > 0 ? v - 1 : v,
                                                 y > 0 ? v - cols : v}};
-        for (std::size_t dir = 0; dir < 4; ++dir) {
+        const Point p = point_of(v);
+        for (std::size_t dir = 0; dir < kDirs; ++dir) {
             if (!available[dir]) continue;
-            if (state == initial && dir == (source_outward + 2) % 4) continue;
+            if (state == initial && dir == (source_outward + 2) % kDirs) continue;
             const auto nv = next[dir];
-            if (!is_valid(nv) || !free_segment(point_of(v), point_of(nv), inflated)) continue;
-            const Point p = point_of(v), q = point_of(nv);
+            const Point q = point_of(nv);
+            if (!free_segment(p, q, inflated)) continue;
             const double length = std::abs(p.x - q.x) + std::abs(p.y - q.y);
-            if (!(length > 0)) continue;
-            const double ng = cost[state] + length + (state % kDirs != dir ? opt.bend_penalty : 0.0);
+            const double ng = step.g + length + (entering != dir ? opt.bend_penalty : 0.0);
             if (!number_ok(ng))
                 return fail(RouteError::CapacityExceeded, "route cost exceeds supported numeric range", route_index);
-            const std::size_t ns = state_of(nv, dir);
-            if (ng < cost[ns]) {
-                cost[ns] = ng;
-                predecessor[ns] = state;
-                pending.push({ng + heuristic(nv), ng, ns});
+            auto next_vertex = reached.find(nv);
+            if (next_vertex == reached.end()) {
+                if (reached.size() == opt.max_grid_vertices)
+                    return fail(RouteError::CapacityExceeded,
+                                "orthogonal visibility vertex capacity exceeded", route_index);
+                next_vertex = reached.try_emplace(nv).first;
+            }
+            auto& next_state = next_vertex->second[dir];
+            if (ng < next_state.cost) {
+                next_state.cost = ng;
+                next_state.predecessor = state;
+                pending.push({ng + heuristic(nv), ng, state_of(nv, dir)});
                 if (pending.size() > opt.max_queue_entries)
                     return fail(RouteError::CapacityExceeded, "orthogonal A* queue capacity exceeded", route_index);
             }
@@ -296,9 +299,10 @@ RouteStatus route_one(const Layout& l, const std::vector<Rect>& inflated,
         return fail(RouteError::NoPath, "no unobstructed orthogonal path exists for selected ports", route_index);
 
     std::vector<Point> reversed;
-    for (std::size_t state = winner; state != kNoParent; state = predecessor[state]) {
+    for (std::size_t state = winner; state != kNoParent;
+         state = reached.at(state / kDirs)[state % kDirs].predecessor) {
         reversed.push_back(point_of(state / kDirs));
-        if (reversed.size() > vertices * kDirs)
+        if (reversed.size() > reached.size() * kDirs)
             return fail(RouteError::InternalInvariant, "route reconstruction cycle", route_index);
     }
     std::reverse(reversed.begin(), reversed.end());
@@ -319,9 +323,10 @@ RouteStatus validate_orthogonal_routes(const Layout& layout,
                                        const Routes& routes,
                                        const RouteOptions& options) {
     if (!valid_options(options)) return fail(RouteError::InvalidOptions, "invalid routing options");
-    if (!valid_placement(layout, options.max_nodes))
-        return fail(RouteError::InvalidInput, "invalid, overlapping or over-capacity layout rectangles");
-    if (requests.size() > options.max_routes) return fail(RouteError::CapacityExceeded, "route count exceeds configured capacity");
+    if (layout.nodes.size() > options.max_nodes || requests.size() > options.max_routes)
+        return fail(RouteError::CapacityExceeded, "routing input exceeds configured capacity");
+    if (!valid_placement(layout))
+        return fail(RouteError::InvalidInput, "invalid or overlapping obstacle geometry");
     if (requests.size() != routes.edges.size()) return fail(RouteError::InvalidInput, "route count mismatch");
     std::vector<Rect> inflated;
     inflated.reserve(layout.nodes.size());
@@ -388,7 +393,7 @@ RouteStatus route_orthogonal(const Layout& layout,
     if (!valid_options(options)) return fail(RouteError::InvalidOptions, "invalid routing options");
     if (layout.nodes.size() > options.max_nodes || requests.size() > options.max_routes)
         return fail(RouteError::CapacityExceeded, "routing input exceeds configured capacity");
-    if (!valid_placement(layout, options.max_nodes))
+    if (!valid_placement(layout))
         return fail(RouteError::InvalidInput, "invalid or overlapping obstacle geometry");
     std::vector<Rect> inflated;
     inflated.reserve(layout.nodes.size());

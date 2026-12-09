@@ -46,7 +46,7 @@ struct RouteOptions {
     double bend_penalty = 18.0;
     std::size_t max_nodes = 256;
     std::size_t max_routes = 1024;
-    std::size_t max_grid_vertices = 250000;
+    std::size_t max_grid_vertices = 250000; // Discovered vertices per route.
     std::size_t max_expansions = 350000; // per route
     std::size_t max_queue_entries = 900000; // per route
 };
@@ -67,7 +67,7 @@ struct RouteStatus {
     explicit operator bool() const { return error == RouteError::None; }
 };
 
-// Orthogonal compressed-visibility grid + direction-aware A*.
+// Direction-aware A* over an implicit orthogonal visibility grid.
 // Nodes are obstacles. Failure clears 'out', with no straight-line fallback.
 // Path search, port anchors, route order and tie breaking are deterministic.
 RouteStatus route_orthogonal(const Layout& layout,
