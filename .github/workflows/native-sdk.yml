@@ -1,4 +1,4 @@
-name: gCanvas native SDK
+name: gView native SDK
 
 on:
   workflow_dispatch:
@@ -222,6 +222,6 @@ jobs:
       - name: Retain the verified SDK and checksum
         uses: actions/upload-artifact@v4
         with:
-          name: gcanvas-sdk-${{ matrix.profile }}-${{ github.sha }}
+          name: gView-sdk-${{ matrix.profile }}-${{ github.sha }}
           path: build/sdk-dist/
           if-no-files-found: error

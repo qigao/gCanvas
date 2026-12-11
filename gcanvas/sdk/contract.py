@@ -30,7 +30,7 @@ def sdk_targets(profile):
 
 
 def sdk_archive(version, profile, commit):
-    return f"gcanvas-{version}-slate-{profile}-{commit[:12]}.tar"
+    return f"gView-{version}-slate-{profile}-{commit[:12]}.tar"
 
 
 def sdk_package_path(target):
