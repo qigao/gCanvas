@@ -36,7 +36,7 @@ jobs:
           python-version: '3.12'
       - uses: qigao/salts-base/.github/actions/setup-slate@f5645fe2c062ca175c140d9e39bf1bb67059e4e0
         with:
-          version: '0.1.27'
+          version: '0.1.28'
           rid: ${{ matrix.rid }}
       - name: Set up the macOS archiver
         if: runner.os == 'macOS'

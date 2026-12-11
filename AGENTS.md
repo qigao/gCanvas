@@ -11,7 +11,7 @@
 
 Register the canvas, layout, and Tango modules in the root `slate.json`. Define targets in each module's `module.json` and use module-local `include` entries for tests and examples. Use the `$slate` skill for manifest changes.
 
-Use Slate 0.1.27 or newer and Ninja. For canvas builds, set the toolchain and vcpkg paths in `.env`. The standard restore command is `slate exec restore-dependencies -- --triplet TRIPLET --host-triplet HOST_TRIPLET`. It uses `GCANVAS_VCPKG_INSTALLED_DIR`. [Environment example](.env.example)
+Use Slate 0.1.28 or newer and Ninja. For canvas builds, set the toolchain and vcpkg paths in `.env`. The standard restore command is `slate exec restore-dependencies -- --triplet TRIPLET --host-triplet HOST_TRIPLET`. It uses `GCANVAS_VCPKG_INSTALLED_DIR`. [Environment example](.env.example)
 
 Keep a separate vcpkg install root for each ABI. The LLVM-MinGW overlay triplets require `LLVM_MINGW_DEPENDENCY_TOOLCHAIN_FILE` for the target and `LLVM_MINGW_HOST_DEPENDENCY_TOOLCHAIN_FILE` for the host. Export both before restoring. These examples use an x64 build host. Append the `--x-feature` flags needed by the preset, such as `--x-feature=shader --x-feature=vulkan`. Supply the full feature set on each restore because vcpkg prunes packages outside the requested dependency set.
 
