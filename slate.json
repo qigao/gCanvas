@@ -2,7 +2,7 @@
   "version": "0.0.14",
   "include": ["slates/Platforms.json"],
   "moduleFiles": ["tools/gcanvas-shaderc/module.json", "slates/TestDependencies.json"],
-  "modules": ["gcanvas", "layout"],
+  "modules": ["gcanvas", "layout", "tango"],
   "env": [
     "GCANVAS_VCPKG_INSTALLED_DIR",
     "GCANVAS_VCPKG_MINGW_INSTALLED_DIR",
@@ -10,7 +10,8 @@
     "GCANVAS_VCPKG_ROOT",
     "VSDEVCMD_BAT",
     "LLVM_MINGW_ROOT",
-    "ANDROID_NDK_TOOLCHAIN_DIR"
+    "ANDROID_NDK_TOOLCHAIN_DIR",
+    "SALTS_BASE_ROOT"
   ],
   "defaultPreset": "release",
   "tools": {
@@ -114,13 +115,42 @@
       "targetPlatform": "windows-x64",
       "toolchain": "llvm-mingw-x64"
     },
-    "sdk": { "inherits": "release", "config": "sdk", "features": ["shader", "svg", "vulkan"] },
-    "sdk-mingw": { "inherits": "release-mingw", "config": "sdk", "features": ["shader", "svg", "vulkan"] },
+    "sdk": { "inherits": "release", "config": "sdk", "features": ["shader", "svg", "vulkan", "tango"] },
+    "sdk-mingw": { "inherits": "release-mingw", "config": "sdk", "features": ["shader", "svg", "vulkan", "tango"] },
+    "tango": {
+      "config": "tango",
+      "features": ["tango"],
+      "cStd": "gnu11",
+      "cxxStd": "c++17",
+      "options": { "optimization": "speed", "exceptions": true, "rtti": true, "runtimeLib": "dynamic" }
+    },
+    "tango-mingw": { "inherits": "tango", "targetPlatform": "windows-x64", "toolchain": "llvm-mingw-x64" },
+    "tango-asan": {
+      "inherits": "tango",
+      "targetPlatform": "linux-x64",
+      "options": {
+        "optimization": "none",
+        "debugInfo": "full",
+        "sanitizers": "address,undefined",
+        "cFlags": ["-fno-omit-frame-pointer"],
+        "cxxFlags": ["-fno-omit-frame-pointer"]
+      }
+    },
+    "tango-tsan": {
+      "inherits": "tango-asan",
+      "options": { "sanitizers": "thread" }
+    },
     "gpu": { "inherits": "release", "features": ["gpu-test"] },
     "vulkan": { "inherits": "release", "features": ["vulkan", "gpu-test"] },
     "shader-vulkan": { "inherits": "vulkan", "features": ["shader"] },
     "svg": { "inherits": "optimized", "config": "release", "features": ["svg"] },
     "gles": { "inherits": "optimized", "config": "release", "features": ["gles"] },
+    "android-sdk": {
+      "inherits": "gles",
+      "features": ["svg"],
+      "targetPlatform": "android-arm64",
+      "toolchain": "android-ndk-arm64"
+    },
     "shader-gles": { "inherits": "gles", "features": ["shader"] },
     "android-lifecycle": {
       "inherits": "shader-gles",

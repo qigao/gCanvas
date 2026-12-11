@@ -1,0 +1,20 @@
+{
+  "targets": {
+    "tango_salts": {
+      "when": { "os": ["windows", "linux", "macos"], "features": ["tango"] },
+      "provider": { "path": "${envPath:SALTS_BASE_ROOT}/share/slate/salts/pkg.json" }
+    },
+    "tango_unicode": {
+      "when": { "os": ["windows", "linux", "macos"], "features": ["tango"] },
+      "provider": { "path": "${envPath:SALTS_BASE_ROOT}/share/slate/unicode/pkg.json" }
+    },
+    "tango_native_threads": {
+      "kind": "header_only",
+      "when": { "features": ["tango"] },
+      "variants": [
+        { "when": { "os": "windows", "driver": "llvm-mingw" }, "public": { "libs": ["pthread"] } },
+        { "when": { "os": "linux" }, "public": { "libs": ["pthread"] } }
+      ]
+    }
+  }
+}

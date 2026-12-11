@@ -1464,9 +1464,6 @@ namespace GCANVAS_GL_PROFILE_NAMESPACE
             impl->dirty = false;
         }
 
-        for (std::size_t i = 0; i < impl->frame_images.size(); ++i)
-            impl->frame_images[i]->bind(static_cast<GLuint>(i));
-
         // std::cout << "------------- DRAW CALL START ------------- \n";
         bool convex_mask_active = false;
         struct layer_scope
@@ -1482,6 +1479,7 @@ namespace GCANVAS_GL_PROFILE_NAMESPACE
         std::size_t draw_layer_depth = 0;
         int uploaded_path_first = -1;
         int uploaded_path_last_call = -1;
+        std::size_t next_texture_batch = 0;
 #if defined(GCANVAS_ENABLE_SHADER_RUNTIME)
         bool material_state_active = false;
 #endif
@@ -1499,11 +1497,18 @@ namespace GCANVAS_GL_PROFILE_NAMESPACE
                 glUseProgram(impl->shaderProgram);
                 glBindBufferBase(GL_UNIFORM_BUFFER, renderer_uniform_binding,
                                  impl->storageBuffer);
-                if (!impl->frame_images.empty())
-                    impl->frame_images.front()->bind(0);
+                if (next_texture_batch != 0)
+                    impl->texture_batches[next_texture_batch - 1].images.front()->bind(0);
                 material_state_active = false;
             }
 #endif
+            if (impl->draw_call_indices[i].type == TEXTURE_BATCH)
+            {
+                const auto& batch = impl->texture_batches[next_texture_batch++];
+                for (int slot = 0; slot < batch.count; ++slot)
+                    batch.images[slot]->bind(static_cast<GLuint>(slot));
+                continue;
+            }
             if (impl->draw_call_indices[i].type == LAYER_BEGIN)
             {
                 auto& scope = layer_scopes[draw_layer_depth];
@@ -2062,15 +2067,26 @@ namespace GCANVAS_GL_PROFILE_NAMESPACE
 
     int ContextImplGl::frame_sampler(ImageImplGl& image)
     {
-        const auto found = std::find(frame_images.begin(), frame_images.end(), &image);
-        if (found != frame_images.end())
-            return static_cast<int>(found - frame_images.begin());
-        if (frame_images.size() == static_cast<std::size_t>(shader_texture_array_size))
-            throw std::length_error("OpenGL frame texture sampler limit reached");
+        if (!texture_batches.empty())
+        {
+            auto& batch = texture_batches.back();
+            const auto end = batch.images.begin() + batch.count;
+            const auto found = std::find(batch.images.begin(), end, &image);
+            if (found != end)
+                return static_cast<int>(found - batch.images.begin());
+            if (batch.count < shader_texture_array_size)
+            {
+                batch.images[batch.count] = &image;
+                return batch.count++;
+            }
+        }
 
-        const int index = static_cast<int>(frame_images.size());
-        frame_images.push_back(&image);
-        return index;
+        // Split the draw queue at this instance so earlier draws keep their bindings.
+        texture_batches.push_back({{&image}, 1});
+        draw_call_indices.push_back({static_cast<int>(storage.size()), -1, TEXTURE_BATCH});
+        current_type = UNSET;
+        current_color_call_cnt = 0;
+        return 0;
     }
 
     void ContextImplGl::register_image(Image* image)
@@ -2117,7 +2133,6 @@ namespace GCANVAS_GL_PROFILE_NAMESPACE
         impl->create_uniform_buffer();
 
 
-        impl->frame_images.reserve(shader_texture_array_size);
         glUseProgram(impl->shaderProgram);
         for (int i = 0; i < shader_texture_array_size; ++i)
         {
@@ -2527,7 +2542,7 @@ namespace GCANVAS_GL_PROFILE_NAMESPACE
         layer_filter_parameters_.clear();
 #endif
         storage.clear();
-        frame_images.clear();
+        texture_batches.clear();
         draw_call_indices.clear();
         path_draws.clear();
         path_erode_draws.clear();

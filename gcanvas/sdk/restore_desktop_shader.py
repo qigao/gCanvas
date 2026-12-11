@@ -57,8 +57,9 @@ def extract_sdk(directory, destination, name, profile, identity):
         stream.extractall(destination, filter="data")
 
 
-def restore(output, profile):
+def restore(output, profile, packages=tuple(INPUTS)):
     identity = dependency_identity(profile)
+    identity = {name: identity[name] for name in packages}
     receipt = output / "shader-sdk-inputs.json"
     if output.exists():
         if json.loads(receipt.read_text(encoding="utf-8")) != identity:
@@ -79,5 +80,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output", type=Path)
     parser.add_argument("--profile", required=True, choices=PROFILES)
+    parser.add_argument("--packages", nargs="+", choices=INPUTS, default=tuple(INPUTS))
     args = parser.parse_args()
-    restore(args.output.resolve(), args.profile)
+    restore(args.output.resolve(), args.profile, args.packages)

@@ -52,6 +52,7 @@
     },
     "gcanvas_opengles": {
       "kind": "static",
+      "install": { "packageDeps": true },
       "when": { "os": ["linux", "android"], "config": ["release", "sdk"], "features": ["gles"] },
       "sources": { "files": [
         "src/backends/gl/context_impl_gl.cpp",
@@ -65,16 +66,17 @@
       "private": {
         "includeDirs": ["src", "src/backends/gl", "src/backends/opengles"],
         "defines": { "GCANVAS_GL_GLES": "1" },
-        "deps": ["gcanvas_freetype", "gcanvas_stb"],
-        "libs": ["GLESv2"]
+        "deps": ["gcanvas_freetype", "gcanvas_stb"]
       },
-      "variants": [{
-        "when": { "features": ["shader"] },
-        "public": { "deps": ["gcanvas_shader_runtime"] }
-      }]
+      "variants": [
+        { "when": { "os": "linux" }, "private": { "libs": ["GLESv2"] } },
+        { "when": { "os": "android" }, "private": { "libs": ["GLESv3"] } },
+        { "when": { "features": ["shader"] }, "public": { "deps": ["gcanvas_shader_runtime"] } }
+      ]
     },
     "gcanvas_android_egl": {
       "kind": "static",
+      "install": { "packageDeps": true },
       "when": { "os": "android", "config": ["release", "sdk"], "features": ["gles"] },
       "sources": { "files": ["src/platform/android/egl_host.cpp"] },
       "public": { "deps": ["gcanvas_opengles"] },

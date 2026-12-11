@@ -52,6 +52,15 @@
         "vcpkgRoot": "${envPath:GCANVAS_VCPKG_INSTALLED_DIR}"
       }]
     },
+    "android-arm64": {
+      "os": "android",
+      "arch": "arm64",
+      "toolchains": [{
+        "id": "android-ndk-arm64",
+        "vcpkgTriplet": "arm64-android",
+        "vcpkgRoot": "${envPath:GCANVAS_VCPKG_INSTALLED_DIR}"
+      }]
+    },
     "android-x64": {
       "os": "android",
       "arch": "x64",
@@ -111,6 +120,15 @@
       "cxx": "clang++",
       "ar": "llvm-ar",
       "ld": "clang++"
+    },
+    "android-ndk-arm64": {
+      "driver": "clang",
+      "triple": "aarch64-linux-android26",
+      "sysroot": "${envPath:ANDROID_NDK_TOOLCHAIN_DIR}/sysroot",
+      "cc": "${envPath:ANDROID_NDK_TOOLCHAIN_DIR}/bin/clang${host:exe}",
+      "cxx": "${envPath:ANDROID_NDK_TOOLCHAIN_DIR}/bin/clang++${host:exe}",
+      "ar": "${envPath:ANDROID_NDK_TOOLCHAIN_DIR}/bin/llvm-ar${host:exe}",
+      "ld": "${envPath:ANDROID_NDK_TOOLCHAIN_DIR}/bin/clang++${host:exe}"
     },
     "android-ndk-x64": {
       "driver": "clang",

@@ -17,15 +17,16 @@ CANVAS_TARGETS = (
     "gcanvas_svg", "gcanvas_window", "gcanvas_font_discovery",
     "gcanvas_shader_runtime", "gcanvas_shader_model",
 )
-HEADER_ONLY_TARGETS = {"gcanvas"}
+TANGO_TARGETS = ("tango", "tango_test_headers")
+HEADER_ONLY_TARGETS = {"gcanvas", "tango_test_headers"}
 
 
 def sdk_targets(profile):
     if profile not in PROFILES:
         raise SystemExit(f"Unsupported native SDK profile: {profile}")
     layout = json.loads((ROOT / "layout/module.json").read_text(encoding="utf-8"))
-    return [*CANVAS_TARGETS, *(name for name, target in layout["targets"].items()
-                               if "install" in target)]
+    return [*CANVAS_TARGETS, *TANGO_TARGETS,
+            *(name for name, target in layout["targets"].items() if "install" in target)]
 
 
 def sdk_archive(version, profile, commit):

@@ -72,7 +72,7 @@ namespace GCANVAS_GL_PROFILE_NAMESPACE
             SCISSOR,
             CONVEX_MASK,
             SCISSOR_CLEAR,
-            TEXTURE_INCREMENT,
+            TEXTURE_BATCH,
             LAYER_BEGIN,
             LAYER_END,
 #if defined(GCANVAS_ENABLE_SHADER_RUNTIME)
@@ -128,8 +128,12 @@ namespace GCANVAS_GL_PROFILE_NAMESPACE
 
        
         std::unique_ptr<ImageImplGl> dummy;
-        // Non-owning sampler bindings for the recorded draw queue.
-        std::vector<ImageImplGl*> frame_images;
+        struct texture_batch
+        {
+            std::array<ImageImplGl*, shader_texture_array_size> images{};
+            int count = 0;
+        };
+        std::vector<texture_batch> texture_batches;
 
         //std::vector<vertex> rect_vertices = {{vec2(0)}, {vec2(1, 0)}, {vec2(0, 1)}, {vec2(1)}};
         std::vector<uint32_t> rect_indices = {0, 1, 2, 1, 3, 2};

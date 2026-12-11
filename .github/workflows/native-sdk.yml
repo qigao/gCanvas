@@ -163,6 +163,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'vcpkg dependency restore failed' }
           slate exec restore-shader-sdk -- --target $env:SDK_PROFILE
           if ($LASTEXITCODE -ne 0) { throw 'Shader SDK dependency restore failed' }
+          $salts = (Resolve-Path -LiteralPath "build/desktop-shader-sdk/$env:SDK_PROFILE/salts-base").Path
+          "SALTS_BASE_ROOT=$salts" >> $env:GITHUB_ENV
           if ($env:RUNNER_OS -eq 'Windows') {
             if (-not $env:PKG_CONFIG -or -not (Test-Path -LiteralPath $env:PKG_CONFIG -PathType Leaf)) {
               throw 'The pinned vcpkg action did not provide pkgconf'

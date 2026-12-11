@@ -3,6 +3,7 @@
   "libraries": [
     "../../../slates/TestDependencies.json",
     "${envPath:GCANVAS_SHADER_INPUT_ROOT}/salts-base/share/slate/salts/pkg.json",
+    "${envPath:GCANVAS_SHADER_INPUT_ROOT}/salts-base/share/slate/unicode/pkg.json",
     "${envPath:GCANVAS_SHADER_INPUT_ROOT}/cmeta/share/slate/cmeta_cmeta/pkg.json",
     "${envPath:GCANVAS_SDK_ROOT}/share/slate/gcanvas_core/pkg.json",
     "${envPath:GCANVAS_SDK_ROOT}/share/slate/gcanvas_opengl/pkg.json",
@@ -12,7 +13,9 @@
     "${envPath:GCANVAS_SDK_ROOT}/share/slate/gcanvas_svg/pkg.json",
     "${envPath:GCANVAS_SDK_ROOT}/share/slate/gcanvas_font_discovery/pkg.json",
     "${envPath:GCANVAS_SDK_ROOT}/share/slate/gcanvas_freetype/pkg.json",
-    "${envPath:GCANVAS_SDK_ROOT}/share/slate/graphlayout/pkg.json"
+    "${envPath:GCANVAS_SDK_ROOT}/share/slate/graphlayout/pkg.json",
+    "${envPath:GCANVAS_SDK_ROOT}/share/slate/tango/pkg.json",
+    "${envPath:GCANVAS_SDK_ROOT}/share/slate/tango_test_headers/pkg.json"
   ],
   "moduleFiles": ["module.json"],
   "defaultPreset": "sdk",

@@ -1,0 +1,63 @@
+name: Tango native core
+
+on:
+  pull_request:
+    paths: ['tango/**', 'slate.json', 'slates/Platforms.json', 'gcanvas/sdk/restore_desktop_shader.py', '.github/workflows/tango-core.yml']
+  push:
+    branches: [master]
+    paths: ['tango/**', 'slate.json', 'slates/Platforms.json', 'gcanvas/sdk/restore_desktop_shader.py', '.github/workflows/tango-core.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  core:
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {runner: windows-2025, profile: windows-llvm-mingw-x64, rid: windows-x64, preset: tango-mingw}
+          - {runner: ubuntu-24.04, profile: linux-clang-x64, rid: linux-x64, preset: tango-asan}
+          - {runner: macos-15, profile: macos-clang-arm64, rid: macos-arm64, preset: tango}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: qigao/vcpkg-cache/.github/actions/setup-llvm-mingw@ec58174a83d92c8423feeb9d4aac05219bb03424
+        if: runner.os == 'Windows'
+        id: compiler
+        with:
+          version: '20261020'
+          target: x64
+          build-type: toolchain-only
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: qigao/salts-base/.github/actions/setup-slate@f5645fe2c062ca175c140d9e39bf1bb67059e4e0
+        with:
+          version: '0.1.27'
+          rid: ${{ matrix.rid }}
+      - name: Set up the macOS archiver
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          if ! command -v llvm-ar; then
+            brew list llvm >/dev/null 2>&1 || brew install llvm
+            echo "$(brew --prefix llvm)/bin" >> "$GITHUB_PATH"
+          fi
+      - name: Restore SaltsBase and test Tango
+        shell: bash
+        env:
+          LLVM_MINGW_ROOT: ${{ steps.compiler.outputs.root }}
+          ASAN_OPTIONS: detect_leaks=1:halt_on_error=1
+          UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
+          TSAN_OPTIONS: halt_on_error=1
+        run: |
+          set -euo pipefail
+          python -B gcanvas/sdk/restore_desktop_shader.py build/tango-inputs --profile '${{ matrix.profile }}' --packages salts-base
+          export SALTS_BASE_ROOT=build/tango-inputs/salts-base
+          slate test --preset '${{ matrix.preset }}' --label tango
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            slate test --preset tango-tsan --target tango_async_queue_test
+          fi

@@ -39,5 +39,11 @@
       "private": { "deps": ["tinytest", "graphlayout"] },
       "test": { "name": "sdk_graphlayout" }
     }
+  },
+  "tests": {
+    "sdk_tango": {
+      "sources": { "files": ["../../../tango/tests/tango_core_test.c"] },
+      "private": { "deps": ["tango", "tango_test_headers"] }
+    }
   }
 }

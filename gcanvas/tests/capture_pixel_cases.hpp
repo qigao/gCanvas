@@ -518,6 +518,27 @@ void verify_capture_pixels(Factory create)
 #endif
         if (capture)
         {
+            // Verify distinct images and reusing an earlier image across sampler batches.
+            constexpr int image_count = 21;
+            Image* first = nullptr;
+            canvas->set_clear_color(color(0, 0, 0, 0));
+            for (int i = 0; i < image_count; ++i)
+            {
+                const unsigned char rgba[] = {static_cast<unsigned char>(i * 11), 70, 150, 255};
+                auto& tile = canvas->create_image(1, 1, 4, rgba, sizeof(rgba));
+                if (i == 0)
+                    first = &tile;
+                canvas->draw_image((i % 7) * 4, (i / 7) * 4, 4, 4, tile);
+            }
+            canvas->draw_image(0, 12, 4, 4, *first);
+            canvas->draw_frame();
+            pixels = canvas->read_pixels();
+            canvas->present_frame();
+            for (int i = 0; i < image_count; ++i)
+                expect_capture_pixel(pixels, (i % 7) * 4 + 2, (i / 7) * 4 + 2,
+                                     {i * 11, 70, 150, 255});
+            expect_capture_pixel(pixels, 2, 14, {0, 70, 150, 255});
+
             // A previous scissor must not restrict the next transparent clear.
             canvas->set_rect_mask(2, 2, 8, 8);
             canvas->fill_rect(2, 2, 8, 8);

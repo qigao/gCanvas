@@ -4,11 +4,12 @@
 
 - `gcanvas/` implements OpenGL, OpenGL ES, and Vulkan, with MoltenVK on macOS. Public headers are in `include/gcanvas/`, implementations and shaders are in `src/` and `shaders/`, and tests and examples have their own directories.
 - `layout/` provides renderer-independent graph placement, routing, and optimization. Its public headers are in `include/graphlayout/`, with implementations in `src/`, tests in `tests/`, and benchmarks in `benchmarks/`.
+- `tango/` provides the C11 terminal renderer, input, widgets, and event loop. Its public headers are in `include/`, implementation is in `src/`, and the native tests are in `tests/`.
 - `tools/gcanvas-shaderc/` contains the offline shader compiler and the `gcanvas_shader_assets` generation target. Slate registers it through `moduleFiles`.
 
 ## Build and Development
 
-Manage both modules in a root `slate.json` with `"modules": ["gcanvas", "layout"]`. Define targets in each module's `module.json` and use module-local `include` entries for tests and examples. Use the `$slate` skill for manifest changes.
+Register the canvas, layout, and Tango modules in the root `slate.json`. Define targets in each module's `module.json` and use module-local `include` entries for tests and examples. Use the `$slate` skill for manifest changes.
 
 Use Slate 0.1.27 or newer and Ninja. For canvas builds, set the toolchain and vcpkg paths in `.env`. The standard restore command is `slate exec restore-dependencies -- --triplet TRIPLET --host-triplet HOST_TRIPLET`. It uses `GCANVAS_VCPKG_INSTALLED_DIR`. [Environment example](.env.example)
 
@@ -31,6 +32,8 @@ A preset's `config` names the product being built. Optional capabilities belong 
 - `slate test --preset PRESET --list` lists registered tests. Drop `--list` to run them.
 
 Build the standalone layout libraries with `slate build --preset layout`. The native SDK workflow runs `slate install` to export the desktop libraries and tests the relocated SDK with Slate. Download the release archive for your platform and import each required `share/slate/<target>/pkg.json` in the consumer. The shader runtime also needs the matching SaltsBase and CMeta SDK packages. [Native SDK workflow](.github/workflows/native-sdk.yml)
+
+Build and test Tango with `slate test --preset tango --label tango`. Use `tango-mingw` on Windows with LLVM-MinGW. Set `SALTS_BASE_ROOT` to a matching SaltsBase SDK for `salts` and `unicode`. The [Tango build guide](tango/README.md) covers SDK export.
 
 Before a desktop shader build, run `slate exec restore-shader-sdk`. The default selects the native host profile and uses LLVM-MinGW on Windows. Pass `-- --target PROFILE` for a different target, such as `windows-msvc-x64` or `windows-llvm-mingw-arm64`. Offline shader builds also require the vcpkg `shader-compiler` feature and `slate exec restore-slang`, which selects the Slang bundle for the host.
 

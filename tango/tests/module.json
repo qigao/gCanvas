@@ -1,0 +1,125 @@
+{
+  "tests": {
+    "tango_async_queue_test": {
+      "when": { "os": ["windows", "linux", "macos"], "features": ["tango"] },
+      "private": {
+        "deps": [
+          "tango",
+          "tango_salts",
+          "tango_native_threads"
+        ],
+        "includeDirs": [
+          "../internal"
+        ]
+      },
+      "sources": {
+        "files": [
+          "tango_async_queue_test.c"
+        ]
+      },
+      "labels": [
+        "tango"
+      ]
+    },
+    "tango_core_test": {
+      "when": { "os": ["windows", "linux", "macos"], "features": ["tango"] },
+      "private": {
+        "deps": [
+          "tango"
+        ],
+        "includeDirs": [
+          "../internal"
+        ]
+      },
+      "sources": {
+        "files": [
+          "tango_core_test.c"
+        ]
+      },
+      "labels": [
+        "tango"
+      ]
+    },
+    "tango_stream_test": {
+      "when": { "os": ["windows", "linux", "macos"], "features": ["tango"] },
+      "private": {
+        "deps": [
+          "tango",
+          "tango_salts"
+        ],
+        "includeDirs": [
+          "../internal"
+        ]
+      },
+      "sources": {
+        "files": [
+          "tango_stream_test.c"
+        ]
+      },
+      "labels": [
+        "tango"
+      ]
+    },
+    "tango_transcript_test": {
+      "when": { "os": ["windows", "linux", "macos"], "features": ["tango"] },
+      "private": {
+        "deps": [
+          "tango",
+          "tango_salts",
+          "tango_native_threads"
+        ]
+      },
+      "sources": {
+        "files": [
+          "tango_transcript_test.c"
+        ]
+      },
+      "labels": [
+        "tango"
+      ]
+    },
+    "tango_win32_input_test": {
+      "when": {
+        "os": "windows",
+        "features": ["tango"]
+      },
+      "private": {
+        "deps": [
+          "tango"
+        ],
+        "includeDirs": [
+          "../internal"
+        ]
+      },
+      "sources": {
+        "files": [
+          "tango_win32_input_test.c"
+        ]
+      },
+      "labels": [
+        "tango"
+      ]
+    },
+    "tango_cpp_owner_bridge_test": {
+      "when": { "os": ["windows", "linux", "macos"], "features": ["tango"] },
+      "private": {
+        "deps": [
+          "tango",
+          "tango_native_threads"
+        ],
+        "includeDirs": [
+          "../internal"
+        ]
+      },
+      "sources": {
+        "files": [
+          "tango_cpp_owner_bridge_test.cpp"
+        ]
+      },
+      "labels": [
+        "tango"
+      ],
+      "timeout": 120
+    }
+  }
+}

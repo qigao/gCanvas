@@ -1,0 +1,60 @@
+{
+  "include": ["Dependencies.json", "tests/module.json"],
+  "targets": {
+    "tango": {
+      "kind": "static",
+      "when": { "os": ["windows", "linux", "macos"], "features": ["tango"] },
+      "install": {
+        "packageDeps": true,
+        "headers": [{ "from": "include", "to": "include" }]
+      },
+      "public": {
+        "includeDirs": [
+          "include"
+        ]
+      },
+      "private": {
+        "includeDirs": ["internal"],
+        "deps": ["tango_unicode", "tango_salts", "tango_native_threads"]
+      },
+      "sources": {
+        "files": [
+          "src/tui_buffer.c",
+          "src/tui_buffer_ext.c",
+          "src/tui_terminal.c",
+          "src/tui_input.c",
+          "src/tui_app.c",
+          "src/tui_async.c",
+          "src/tui_stream.c",
+          "src/tui_transcript.c",
+          "src/tui_widgets.c",
+          "src/tui_layout.c",
+          "src/tui_advanced.c"
+        ]
+      },
+      "variants": [
+        { "when": { "os": "linux" }, "private": { "defines": { "_DEFAULT_SOURCE": null } } },
+        {
+          "when": {
+            "os": "windows"
+          },
+          "private": {
+            "defines": {
+              "NOMINMAX": null,
+              "WIN32_LEAN_AND_MEAN": null
+            }
+          }
+        }
+      ]
+    },
+    "tango_test_headers": {
+      "kind": "header_only",
+      "when": { "os": ["windows", "linux", "macos"], "features": ["tango"] },
+      "public": { "includeDirs": ["internal"] },
+      "variants": [
+        { "when": { "os": "linux" }, "public": { "defines": { "_DEFAULT_SOURCE": null } } }
+      ],
+      "install": { "headers": [{ "from": "internal", "to": "include/tango/testing" }] }
+    }
+  }
+}
